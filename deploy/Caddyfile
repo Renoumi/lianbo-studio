@@ -1,0 +1,11 @@
+{$SIGNAL_DOMAIN} {
+	@allowed path /signal /health
+	handle @allowed {
+		reverse_proxy signal:8787 {
+			header_up X-Lianbo-Client {remote_host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,27 @@
+# Copy to turnserver.conf and set your public realm, address and credentials.
+realm=turn.example.com
+fingerprint
+lt-cred-mech
+# Set user=USERNAME:LONG_RANDOM_PASSWORD before starting.
+# On a host behind NAT, set external-ip=PUBLIC_IP/PRIVATE_IP.
+listening-port=3478
+min-port=49160
+max-port=49260
+user-quota=12
+total-quota=120
+stale-nonce=600
+no-cli
+no-tls
+no-dtls
+no-multicast-peers
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=::1-::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+log-file=stdout
+simple-log

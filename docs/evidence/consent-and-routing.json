@@ -1,0 +1,70 @@
+{
+  "viewers": 2,
+  "turnConfigured": true,
+  "iceRestart": true,
+  "audioPeak": 0.02001953125,
+  "low": [
+    549,
+    360
+  ],
+  "original": [
+    963,
+    630
+  ],
+  "receive": {
+    "ICE 类型": "relay ↔ relay",
+    "实际视频尺寸": "549 × 360",
+    "帧率 (FPS)": "15",
+    "视频 (kbps)": "381",
+    "音频 (kbps)": "128",
+    "往返 RTT (ms)": "19.0",
+    "丢包率 (%)": "0.00",
+    "抖动 (ms)": "11.0",
+    "可用发送带宽 (kbps)": "300",
+    "编解码器": "video/VP8",
+    "编解码实现": "—",
+    "应用 CPU (%)": "1.0",
+    "GPU 编码 (%)": "0.0",
+    "GPU 解码 (%)": "0.0"
+  },
+  "route": "接收端 · TURN 中继",
+  "outputDevice": true,
+  "originalStats": {
+    "ICE 类型": "host ↔ host",
+    "实际视频尺寸": "1284 × 842",
+    "帧率 (FPS)": "23",
+    "视频 (kbps)": "2493",
+    "音频 (kbps)": "127",
+    "往返 RTT (ms)": "1.0",
+    "丢包率 (%)": "0.00",
+    "抖动 (ms)": "7.0",
+    "可用发送带宽 (kbps)": "300",
+    "编解码器": "video/VP8",
+    "编解码实现": "—",
+    "应用 CPU (%)": "2.0",
+    "GPU 编码 (%)": "0.0",
+    "GPU 解码 (%)": "0.0"
+  },
+  "alwaysOnTop": true,
+  "pictureInPicture": true,
+  "fullscreen": true,
+  "framesWhileSignalingOffline": 58,
+  "resume": true,
+  "framesDuringPacketLoss": 0,
+  "droppedPackets": 642,
+  "directFramesDuringRelayOutage": 107,
+  "mediaRecovered": true,
+  "audioOnlyNewFrames": 0,
+  "dynamic": [
+    732,
+    480
+  ],
+  "h264": true,
+  "cursorless": true,
+  "liveSourceSwitch": true,
+  "closedWindowPaused": true,
+  "minimize": true,
+  "exportedRows": 89,
+  "teardown": true,
+  "sendersReleased": true
+}

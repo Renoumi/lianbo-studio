@@ -1,0 +1,29 @@
+appId: cn.lianbo.studio
+productName: Lianbo Studio
+directories:
+  output: release
+files:
+  - dist/**/*
+  - apps/desktop/*.cjs
+  - apps/signaling/server.cjs
+  - packages/protocol/wire.cjs
+  - package.json
+extraResources:
+  - from: build/native/lianbo-audio.exe
+    to: lianbo-audio.exe
+  - from: build/native/lianbo-video.exe
+    to: lianbo-video.exe
+asar: true
+npmRebuild: false
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: 联播 Studio
+  artifactName: Lianbo-Studio-Setup-${version}-x64.exe

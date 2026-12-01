@@ -1,0 +1,9 @@
+node_modules/
+.tools/
+dist/
+release/
+artifacts/
+*.log
+
+deploy/turn/turnserver.conf
+build/native/

@@ -1,0 +1,1 @@
+{"name":"lianbo-signaling","version":"0.1.0","private":true,"scripts":{"start":"node start.cjs"},"dependencies":{"ws":"8.23.1"}}

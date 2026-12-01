@@ -1,0 +1,8 @@
+**
+!apps/
+!apps/signaling/
+!apps/signaling/package*.json
+!apps/signaling/*.cjs
+!packages/
+!packages/protocol/
+!packages/protocol/wire.cjs

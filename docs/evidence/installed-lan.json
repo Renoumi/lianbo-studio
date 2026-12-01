@@ -1,0 +1,59 @@
+{
+  "viewers": 2,
+  "turnConfigured": false,
+  "iceRestart": true,
+  "audioPeak": 0.0100555419921875,
+  "low": [
+    549,
+    360
+  ],
+  "original": [
+    963,
+    630
+  ],
+  "receive": {
+    "ICE 类型": "host ↔ host",
+    "实际视频尺寸": "549 × 360",
+    "帧率 (FPS)": "15",
+    "视频 (kbps)": "323",
+    "音频 (kbps)": "129",
+    "往返 RTT (ms)": "1.0",
+    "丢包率 (%)": "0.00",
+    "抖动 (ms)": "2.0",
+    "可用发送带宽 (kbps)": "300",
+    "编解码器": "video/VP8",
+    "编解码实现": "—",
+    "应用 CPU (%)": "1.1",
+    "GPU 编码 (%)": "0.0",
+    "GPU 解码 (%)": "0.0"
+  },
+  "route": "接收端 · 直连（地址不可见）",
+  "outputDevice": true,
+  "originalStats": {
+    "ICE 类型": "host ↔ host",
+    "实际视频尺寸": "1284 × 842",
+    "帧率 (FPS)": "21",
+    "视频 (kbps)": "2409",
+    "音频 (kbps)": "127",
+    "往返 RTT (ms)": "1.0",
+    "丢包率 (%)": "0.00",
+    "抖动 (ms)": "7.0",
+    "可用发送带宽 (kbps)": "300",
+    "编解码器": "video/VP8",
+    "编解码实现": "—",
+    "应用 CPU (%)": "1.9",
+    "GPU 编码 (%)": "0.0",
+    "GPU 解码 (%)": "0.0"
+  },
+  "audioOnlyNewFrames": 0,
+  "dynamic": [
+    732,
+    480
+  ],
+  "h264": true,
+  "cursorless": true,
+  "minimize": true,
+  "exportedRows": 51,
+  "teardown": true,
+  "sendersReleased": true
+}

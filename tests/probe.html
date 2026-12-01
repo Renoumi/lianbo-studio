@@ -1,0 +1,98 @@
+<!doctype html><meta charset="UTF-8" /><video muted></video>
+<script>
+  async function probe() {
+    const capture = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false,
+    });
+    const v = document.querySelector("video");
+    v.srcObject = capture;
+    await v.play();
+    const c = document.createElement("canvas");
+    c.width = 320;
+    c.height = 180;
+    const ctx = c.getContext("2d");
+    const paint = () => ctx.drawImage(v, 20, 20, 320, 180, 0, 0, 320, 180);
+    paint();
+    const timer = setInterval(paint, 33);
+    const track = c.captureStream(30).getVideoTracks()[0];
+    const a = new RTCPeerConnection({ iceServers: [] }),
+      b = new RTCPeerConnection({ iceServers: [] });
+    const link = (x, y) =>
+      (x.onicecandidate = async ({ candidate }) => {
+        if (candidate) {
+          while (!y.remoteDescription)
+            await new Promise((r) => setTimeout(r, 10));
+          await y.addIceCandidate(candidate);
+        }
+      });
+    link(a, b);
+    link(b, a);
+    const sender = a.addTrack(track);
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    async function waitWidth(w) {
+      for (let i = 0; i < 100; i++) {
+        const stats = await b.getStats();
+        const inbound = [...stats.values()].find(
+          (s) =>
+            s.type === "inbound-rtp" &&
+            s.frameWidth === w &&
+            s.framesDecoded > 0,
+        );
+        if (inbound) return inbound.frameWidth + "x" + inbound.frameHeight;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw Error("No decoded width " + w);
+    }
+    const before = await waitWidth(320);
+    const p = sender.getParameters();
+    Object.assign(p.encodings[0], {
+      scaleResolutionDownBy: 2,
+      maxBitrate: 250000,
+      maxFramerate: 15,
+    });
+    await sender.setParameters(p);
+    const after = await waitWidth(160);
+    const stats = await a.getStats(),
+      tr = [...stats.values()].find((s) => s.selectedCandidatePairId),
+      pair = stats.get(tr.selectedCandidatePairId);
+    const scope = (c) => {
+      const a = c?.address;
+      if (!a) return "hidden";
+      if (a.endsWith(".local")) return "mDNS";
+      if (/^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a))
+        return "private";
+      return (
+        (a.includes(":") ? "ipv6" : "other") +
+        "-mdns:" +
+        a.includes(".local") +
+        "-equal:" +
+        (stats.get(pair.localCandidateId)?.address ===
+          stats.get(pair.remoteCandidateId)?.address)
+      );
+    };
+    const selected = sender.transport?.iceTransport?.getSelectedCandidatePair();
+    const res = {
+      statsScopes: [
+        scope(stats.get(pair.localCandidateId)),
+        scope(stats.get(pair.remoteCandidateId)),
+      ],
+      transportScopes: [scope(selected?.local), scope(selected?.remote)],
+      before,
+      after,
+      captureWidth: v.videoWidth,
+      local: stats.get(pair.localCandidateId).candidateType,
+      remote: stats.get(pair.remoteCandidateId).candidateType,
+      cursor: navigator.mediaDevices.getSupportedConstraints().cursor || false,
+    };
+    clearInterval(timer);
+    a.close();
+    b.close();
+    track.stop();
+    capture.getTracks().forEach((t) => t.stop());
+    return res;
+  }
+</script>

@@ -1,0 +1,10 @@
+services:
+  turn:
+    image: coturn/coturn:4.7
+    restart: unless-stopped
+    network_mode: host
+    command: ["-c", "/run/secrets/turnserver_conf"]
+    secrets: [turnserver_conf]
+secrets:
+  turnserver_conf:
+    file: ./turnserver.conf

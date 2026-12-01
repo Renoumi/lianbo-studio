@@ -1,0 +1,57 @@
+<!doctype html><title>Lianbo Motion Fixture</title
+><style>
+  * {
+    margin: 0;
+  }
+  html,
+  body {
+    overflow: hidden;
+  }
+  canvas {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+  }</style
+><canvas width="1280" height="800"></canvas>
+<script>
+  const c = document.querySelector("canvas"),
+    g = c.getContext("2d");
+  setInterval(() => {
+    const t = performance.now() / 750;
+    g.fillStyle = "#12343c";
+    g.fillRect(0, 0, 1280, 800);
+    for (let i = 0; i < 58; i++) {
+      g.fillStyle = "hsl(" + ((i * 13 + t * 20) % 360) + " 60% 58%)";
+      g.fillRect(
+        (i * 50 + t * 200) % 1300,
+        100 + Math.sin(i + t) * 90 + (i % 4) * 130,
+        44,
+        100,
+      );
+    }
+    g.fillStyle = "white";
+    g.font = "36px sans-serif";
+    g.fillText(
+      "Live window capture  " + new Date().toISOString().slice(11, 23),
+      36,
+      730,
+    );
+    const stamp = Date.now() % 16777216,
+      check = ((stamp >>> 16) ^ (stamp >>> 8) ^ stamp) & 15;
+    const bits =
+      "1010" +
+      stamp.toString(2).padStart(24, "0") +
+      check.toString(2).padStart(4, "0");
+    for (let i = 0; i < 32; i++) {
+      g.fillStyle = bits[i] === "1" ? "white" : "black";
+      g.fillRect(64 + 36 * i, 350, 36, 100);
+    }
+  }, 16);
+  const ac = new AudioContext(),
+    osc = ac.createOscillator(),
+    gain = ac.createGain();
+  gain.gain.value = 0.01;
+  osc.connect(gain).connect(ac.destination);
+  osc.start();
+  ac.resume();
+</script>
