@@ -1,5 +1,6 @@
 import { Peer, iceServers } from "./peer";
 import { DirectLink } from "./direct";
+import { HostRoomLink, RoomPipe } from "./room-link";
 import type {
   Role,
   Encoding,
@@ -34,18 +35,49 @@ export class LiveSession {
   private invitations = new Set<DirectLink>();
   private pendingInvite?: DirectLink;
   inviteCode = "";
+  private publicRoom?: HostRoomLink;
+  publicStatus = "";
+  get checkingLinks() {
+    return [...this.invitations].filter((l) => l.exchanged && !l.joined);
+  }
+  async shareRoom() {
+    if (!this.room || this.role !== "host" || this.net.url)
+      throw Error("请先创建本机房间");
+    if (!this.publicRoom) {
+      const shared = await HostRoomLink.open(
+        this.room.room,
+        (viewerRelay) => {
+          if (this.stopping || !this.room || this.room.locked)
+            throw Error("房间已关闭或锁定");
+          if (this.room.members.length - 1 >= this.room.limit)
+            throw Error("房间人数已满");
+          return viewerRelay && this.net.allowRelay && !!this.net.turn.trim();
+        },
+        (s) => {
+          this.publicStatus = s;
+          this.h.changed();
+        },
+      );
+      if (this.stopping) {
+        await shared.close();
+        throw Error("房间已关闭");
+      }
+      this.publicRoom = shared;
+    }
+    return this.publicRoom.url;
+  }
   constructor(
     readonly role: Role,
     readonly net: Network,
     private enc: Encoding,
     private tracks: () => [MediaStreamTrack | null, MediaStreamTrack | null],
     private h: Handlers,
-    private direct?: DirectLink,
+    private direct?: DirectLink | RoomPipe,
   ) {}
   send(m: Record<string, unknown>) {
     return this.direct ? this.direct.send(m) : window.studio.send(m);
   }
-  async createInvite() {
+  private makeLink() {
     if (
       this.role !== "host" ||
       this.net.url ||
@@ -54,12 +86,11 @@ export class LiveSession {
       this.room.members.length - 1 >= this.room.limit
     )
       throw Error("房间目前不接受直连邀请");
-    if (this.pendingInvite) throw Error("请先完成或取消当前邀请");
     if (this.invitations.size >= this.room.limit)
       throw Error("已有观众正在连接，请稍后重试");
     const link = DirectLink.host(this.room.room, this.net);
-    this.pendingInvite = link;
     this.invitations.add(link);
+    link.onChange = this.h.changed;
     link.onClose = (reason) => {
       this.invitations.delete(link);
       if (this.pendingInvite === link) {
@@ -71,6 +102,12 @@ export class LiveSession {
         this.h.changed();
       }
     };
+    return link;
+  }
+  async createInvite() {
+    if (this.pendingInvite) throw Error("请先完成或取消当前邀请");
+    const link = this.makeLink();
+    this.pendingInvite = link;
     try {
       this.inviteCode = await link.code();
       this.h.changed();
@@ -94,7 +131,7 @@ export class LiveSession {
     this.h.changed();
   }
   async enter(room: string, name: string, password: string, limit = 5) {
-    iceServers(this.net, !this.direct && this.net.allowRelay);
+    iceServers(this.net, this.direct?.relay ?? this.net.allowRelay);
     const incoming = (m: Incoming) => {
       this.queue = this.queue
         .then(() => this.receive(m))
@@ -123,7 +160,7 @@ export class LiveSession {
     });
     const timeout = setTimeout(
       () => this.welcome?.bad(Error("等待房间响应超时")),
-      8000,
+      this.direct instanceof RoomPipe ? 30000 : 8000,
     );
     try {
       await this.send({
@@ -132,7 +169,7 @@ export class LiveSession {
         name,
         password,
         limit,
-        relay: !this.direct && this.net.allowRelay,
+        relay: this.direct?.relay ?? this.net.allowRelay,
       });
       await welcomed;
     } finally {
@@ -175,12 +212,21 @@ export class LiveSession {
       this.id = m.id;
       this.token = m.token;
       this.connected = true;
-      this.signal = this.direct ? "邀请直连" : "信令在线";
+      this.signal =
+        this.direct instanceof RoomPipe
+          ? "已通过链接入房"
+          : this.direct
+            ? "房间控制通道已连接"
+            : this.role === "host" && !this.net.url
+              ? "本机房间服务在线"
+              : "信令在线";
       this.retry = 0;
       this.lostSince = 0;
       clearTimeout(this.timer);
-      await this.sync(m.state);
+      this.room = m.state;
+      this.h.changed();
       this.welcome?.ok();
+      await this.sync(m.state);
       if (resuming) for (const peer of this.peers.values()) peer.recover();
     } else if (m.t === "state") {
       await this.sync(m);
@@ -191,6 +237,15 @@ export class LiveSession {
       if (this.welcome) this.welcome.bad(Error(m.message));
       else this.h.notice(m.message);
     } else {
+      // A link viewer is already in the room before its first media message.
+      if (
+        this.direct instanceof RoomPipe &&
+        this.room?.host === m.from &&
+        !this.peers.has(m.from) &&
+        (m.t === "ice" || m.t === "sdp")
+      ) {
+        await this.sync(this.room, true);
+      }
       const peer = this.peers.get(m.from);
       if (!peer) return;
       if (m.t === "ice") await peer.candidate(m.ice);
@@ -202,7 +257,7 @@ export class LiveSession {
     }
     this.h.changed();
   }
-  private async sync(r: Room) {
+  private async sync(r: Room, mediaArrived = false) {
     this.room = r;
     const isHost = this.role === "host",
       wanted = r.members.filter(
@@ -218,12 +273,13 @@ export class LiveSession {
     for (const m of wanted) {
       let peer = this.peers.get(m.id);
       if (!peer) {
+        if (this.direct instanceof RoomPipe && !mediaArrived) continue;
         this.states.set(m.id, "正在协商");
         peer = new Peer(
           m.id,
           isHost,
           this.net,
-          !this.direct && this.net.allowRelay && m.relay,
+          (this.direct?.relay ?? this.net.allowRelay) && m.relay,
           (data) => this.send(data),
           (stream) => {
             this.stream = stream;
@@ -234,6 +290,11 @@ export class LiveSession {
             this.h.changed();
           },
           (s) => this.h.notice(s),
+          isHost && this.publicRoom
+            ? (ch) => this.publicRoom!.bind(m.id, ch)
+            : this.direct instanceof RoomPipe
+              ? (ch) => (this.direct as RoomPipe).bind(ch)
+              : undefined,
         );
         this.peers.set(m.id, peer);
         peer.quality = m.quality;
@@ -291,12 +352,13 @@ export class LiveSession {
   async close() {
     if (this.stopping) return;
     this.stopping = true;
+    await this.publicRoom?.close();
     clearTimeout(this.timer);
     this.off.forEach((f) => f());
-    for (const p of this.peers.values()) p.close();
-    this.peers.clear();
     if (this.direct) {
       await this.direct.send({ t: "leave" }).catch(() => {});
+      if (this.direct instanceof RoomPipe)
+        await this.direct.flush().catch(() => {});
       this.direct.close();
     } else {
       await Promise.allSettled(
@@ -304,6 +366,8 @@ export class LiveSession {
       );
       await window.studio.disconnect();
     }
+    for (const p of this.peers.values()) p.close();
+    this.peers.clear();
     this.token = "";
   }
 }

@@ -128,7 +128,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     current = p;
     await network(p, n === 1);
     await p.getByRole("button", { name: /加入直播/ }).click();
-    await p.getByLabel("房间号", { exact: true }).fill(code);
+    await p.getByLabel("直播间链接或房间号", { exact: true }).fill(code);
     await p.getByLabel("观众昵称").fill("验收" + n);
     await p.getByLabel("房间密码").fill("test-pass");
     await p.getByRole("button", { name: "进入房间" }).click();

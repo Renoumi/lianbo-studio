@@ -22,11 +22,18 @@ async function main() {
     });
     apps.push(app);
     const page = await app.firstWindow();
+    if (!fixture)
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler("copy");
+        ipcMain.handle("copy", (_, s) => {
+          global.testCopy = s;
+        });
+      });
     page.setDefaultTimeout(20000);
     page.on("pageerror", (err) => console.error(name, err.message));
     return { app, page };
   }
-  const copy = (app) => app.evaluate(({ clipboard }) => clipboard.readText());
+  const copy = (app) => app.evaluate(() => global.testCopy);
   try {
     await launch("fixture", true);
     const { page: host, app: hostApp } = await launch("host");
@@ -41,6 +48,38 @@ async function main() {
     for (const p of [host, viewer]) {
       await p.getByRole("button", { name: "网络设置" }).click();
       await p.getByLabel("STUN 地址", { exact: false }).fill("");
+      if (
+        process.env.LIANBO_TEST_TURN_URL &&
+        (p === host || process.env.LIANBO_MUTUAL)
+      ) {
+        await p.getByLabel("允许本次会话通过 TURN 中继媒体").check();
+        await p
+          .getByLabel("TURN 地址", { exact: true })
+          .fill(process.env.LIANBO_TEST_TURN_URL);
+        await p
+          .getByLabel("TURN 用户名")
+          .fill(process.env.LIANBO_TEST_TURN_USER);
+        await p
+          .getByLabel("TURN 密钥")
+          .fill(process.env.LIANBO_TEST_TURN_PASSWORD);
+      }
+      await p.evaluate((blockMedia) => {
+        const Native = window.RTCPeerConnection;
+        window.testConnections = [];
+        window.RTCPeerConnection = class extends Native {
+          constructor(config) {
+            const hasTurn = config?.iceServers?.some((s) =>
+              /turns?:/.test(String(s.urls)),
+            );
+            super(
+              hasTurn || blockMedia
+                ? { ...config, iceTransportPolicy: "relay" }
+                : config,
+            );
+            window.testConnections.push(this);
+          }
+        };
+      }, !!process.env.LIANBO_BLOCK_MEDIA);
       await p.getByRole("button", { name: "保存设置" }).click();
     }
     await host.getByRole("button", { name: /创建直播/ }).click();
@@ -51,7 +90,10 @@ async function main() {
     await host.getByRole("button", { name: "开始直播" }).click();
     await host.getByTestId("room-number").waitFor();
     await viewer.getByRole("button", { name: /加入直播/ }).click();
-    await viewer.getByRole("button", { name: "直连邀请" }).click();
+    if (!process.env.LIANBO_LINK) {
+      await host.getByText("手动交换邀请与应答").click();
+      await viewer.getByRole("button", { name: "直连邀请" }).click();
+    }
     const invite = host.getByRole("button", { name: "生成并复制直连邀请" });
     const answer = viewer.getByRole("button", { name: "生成并复制应答" });
     const accept = host.getByRole("button", { name: "确认直连" });
@@ -79,9 +121,82 @@ async function main() {
       await host.getByLabel("粘贴观众的应答").fill(code);
       await accept.click();
     }
-    await exchange("wrong-password");
-    await viewer.getByText("房间号或密码错误").waitFor();
-    await exchange("direct-test");
+    if (process.env.LIANBO_LINK) {
+      await host.getByRole("button", { name: "复制直播间链接" }).click();
+      try {
+        await host.getByText(/直播间链接已复制/).waitFor();
+      } catch (err) {
+        console.error("Host:", await host.locator(".notice").allTextContents());
+        throw err;
+      }
+      const url = await copy(hostApp);
+      assert.match(url, /^lianbo:\/\/join\//);
+      if (process.env.LIANBO_NO_HOST_OFFER) {
+        await host.evaluate(() => {
+          RTCPeerConnection.prototype.createOffer = async () => {
+            throw Error("Test host media publishing disabled");
+          };
+        });
+      }
+      await viewer.getByLabel("直播间链接或房间号").fill(url);
+      if (process.env.LIANBO_RETRY_PASSWORD) {
+        await viewer.getByLabel("房间密码").fill("wrong-password");
+        await viewer.getByRole("button", { name: "进入房间" }).click();
+        await viewer.getByText("房间号或密码错误", { exact: true }).waitFor();
+      }
+      await viewer.getByLabel("房间密码").fill("direct-test");
+      await viewer.getByRole("button", { name: "进入房间" }).click();
+      if (process.env.LIANBO_NO_HOST_OFFER) {
+        await viewer.getByRole("heading", { name: "已进入直播间" }).waitFor();
+        await viewer.getByText("已通过链接入房", { exact: false }).waitFor();
+        await host.getByRole("heading", { name: "观众 · 1 在线" }).waitFor();
+        const active = await viewer.evaluate(
+          () =>
+            window.testConnections.filter((p) => p.connectionState !== "closed")
+              .length,
+        );
+        assert.equal(
+          active,
+          0,
+          "Viewer admission must not need a media connection",
+        );
+        await host.getByRole("button", { name: "结束直播" }).click();
+        await viewer.getByText("房主结束了直播", { exact: true }).waitFor();
+        console.log(
+          "Viewer entered with no host media offer and zero active viewer PeerConnections.",
+        );
+        return;
+      }
+      if (process.env.LIANBO_BLOCK_MEDIA) {
+        await viewer.getByText(/已通过链接入房/).waitFor({ timeout: 45000 });
+        await viewer.getByText(/正在建立媒体连接/).waitFor();
+        assert.equal(
+          await viewer.locator(".player video").evaluate((v) => v.videoWidth),
+          0,
+        );
+        await host.getByRole("button", { name: "结束直播" }).click();
+        await viewer.getByText("房主结束了直播", { exact: true }).waitFor();
+        console.log(
+          "Link admission and room end passed with media deliberately blocked.",
+        );
+        return;
+      }
+      try {
+        await viewer
+          .getByRole("heading", { name: "正在观看" })
+          .waitFor({ timeout: 100000 });
+      } catch (err) {
+        console.error(
+          "Viewer:",
+          await viewer.locator(".notice").allTextContents(),
+        );
+        throw err;
+      }
+    } else {
+      await exchange("wrong-password");
+      await viewer.getByText("房间号或密码错误").waitFor();
+      await exchange("direct-test");
+    }
     await viewer.waitForFunction(() => {
       const video = document.querySelector(".player video");
       return (
@@ -90,11 +205,28 @@ async function main() {
       );
     });
     await viewer.getByRole("button", { name: "连接诊断" }).click();
-    await viewer.waitForFunction(() =>
-      /host.*host/i.test(
-        document.querySelector(".diagnostics")?.innerText || "",
-      ),
+    await viewer.waitForFunction(
+      (relay) =>
+        (relay ? /relay.*relay/i : /host.*host/i).test(
+          document.querySelector(".diagnostics")?.innerText || "",
+        ),
+      !!process.env.LIANBO_MUTUAL,
     );
+    if (process.env.LIANBO_LINK) {
+      for (const p of [host, viewer]) {
+        const pcs = await p.evaluate(() =>
+          window.testConnections
+            .filter((pc) => pc.connectionState === "connected")
+            .map((pc) =>
+              pc
+                .getConfiguration()
+                .iceServers.some((s) => /turns?:/.test(String(s.urls))),
+            ),
+        );
+        assert.equal(pcs.length, 1);
+        assert.ok(pcs.every((turn) => turn === !!process.env.LIANBO_MUTUAL));
+      }
+    }
     await viewer.locator(".player").hover();
     await viewer.getByLabel("接收画质").selectOption("流畅");
     await viewer.waitForFunction(() => {
@@ -104,7 +236,8 @@ async function main() {
     await host.getByRole("button", { name: "结束直播" }).click();
     await viewer.getByText("房主结束了直播", { exact: true }).waitFor();
     console.log(
-      "Direct invitation passed: clipboard exchange, invalid answer, room password, decoded frames, host/host ICE, quality change and host teardown.",
+      (process.env.LIANBO_LINK ? "Shared room link" : "Manual invitation") +
+        " passed: room password, decoded video, measured ICE path, quality change and host teardown.",
     );
   } finally {
     for (const app of apps.reverse()) await app.close().catch(() => {});

@@ -5,6 +5,13 @@ import { qualityList } from "../../../packages/webrtc/peer";
 import { defaultEnc } from "./settings";
 import { useRoom } from "./session-hook";
 import { DirectLink } from "../../../packages/webrtc/direct";
+import {
+  connectRoomLink,
+  parseRoomLink,
+  parseServerRoomLink,
+  type RoomPipe,
+} from "../../../packages/webrtc/room-link";
+import { DirectProgress } from "./DirectProgress";
 export function Viewer({
   net,
   exit,
@@ -13,6 +20,7 @@ export function Viewer({
   exit: (s?: string) => void;
 }) {
   const [room, roomNo] = useState(""),
+    [hasPicture, setPicture] = useState(false),
     [directMode, setDirectMode] = useState(false),
     [invitation, setInvitation] = useState(""),
     [answer, setAnswer] = useState(""),
@@ -28,6 +36,7 @@ export function Viewer({
     [sink, setSink] = useState(""),
     [controls, showControls] = useState(true);
   const v = useRef<HTMLVideoElement>(null),
+    attempt = useRef<AbortController | null>(null),
     pending = useRef<DirectLink | null>(null),
     stage = useRef<HTMLDivElement>(null),
     timer = useRef(0);
@@ -48,7 +57,27 @@ export function Viewer({
   }
   async function join() {
     if (!directMode) {
-      await enter(room, name, pw, 5);
+      if (room.trim().startsWith("lianbo://server/")) {
+        const s = parseServerRoomLink(room);
+        await enter(s.room, name, pw, 5, undefined, { ...net, url: s.url });
+      } else if (room.trim().startsWith("lianbo:")) {
+        const address = parseRoomLink(room);
+        const abort = new AbortController();
+        attempt.current = abort;
+        let link: RoomPipe | undefined;
+        try {
+          setNotice("正在联系公共联机服务");
+          link = await connectRoomLink(address, net, abort.signal, setNotice);
+          setNotice("已联系房主，正在加入房间");
+          await enter(address.room, name, pw, 5, link);
+          setNotice("");
+        } catch (e) {
+          link?.close();
+          throw e;
+        } finally {
+          attempt.current = null;
+        }
+      } else await enter(room, name, pw, 5);
       localStorage.setItem("nickname", name);
       password("");
       return;
@@ -95,6 +124,7 @@ export function Viewer({
     }
   }
   useEffect(() => {
+    setPicture(false);
     if (v.current) {
       v.current.srcObject = media;
       if (media)
@@ -119,6 +149,7 @@ export function Viewer({
     return () => {
       navigator.mediaDevices.removeEventListener("devicechange", list);
       clearTimeout(timer.current);
+      attempt.current?.abort();
       const link = pending.current;
       pending.current = null;
       link?.close();
@@ -141,14 +172,21 @@ export function Viewer({
       <div className="title">
         <div>
           <span className="eyebrow">观众播放器</span>
-          <h1>{live ? "正在观看" : "加入直播"}</h1>
+          <h1>
+            {live
+              ? hasPicture || quality === "仅音频"
+                ? "正在观看"
+                : "已进入直播间"
+              : "加入直播"}
+          </h1>
         </div>
         <button
-          disabled={busy}
+          disabled={busy && !attempt.current}
           onClick={() =>
             void run(async () => {
               setBusy(true);
               try {
+                attempt.current?.abort();
                 await session?.close();
                 exit();
               } finally {
@@ -165,11 +203,15 @@ export function Viewer({
           {notice}
         </div>
       )}
+      {!live && answer && pending.current && (
+        <DirectProgress link={pending.current} />
+      )}
       {!live ? (
         <form
           className="panel join"
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy || answer) return;
             setBusy(true);
             void run(join).finally(() => setBusy(false));
           }}
@@ -186,7 +228,7 @@ export function Viewer({
                 setNotice("");
               }}
             >
-              房间号
+              直播间链接或房间号
             </button>
             <button
               type="button"
@@ -232,14 +274,14 @@ export function Viewer({
                   />
                 </Field>
               ) : (
-                <Field label="房间号">
+                <Field label="直播间链接或房间号">
                   <input
                     autoFocus
                     required
-                    maxLength={32}
+                    maxLength={1024}
                     value={room}
                     onChange={(e) => roomNo(e.target.value)}
-                    placeholder="房主提供的房间号"
+                    placeholder="粘贴直播间链接，或输入房间号"
                   />
                 </Field>
               )}
@@ -285,14 +327,22 @@ export function Viewer({
               ref={v}
               autoPlay
               playsInline
+              onLoadedData={(e) => setPicture(e.currentTarget.videoWidth > 0)}
+              onResize={(e) => setPicture(e.currentTarget.videoWidth > 0)}
               onClick={() => {
                 wake();
                 void v.current?.play();
               }}
             />
-            {(!media || quality === "仅音频" || state === "连接失败") && (
+            {(!hasPicture || quality === "仅音频" || state === "连接失败") && (
               <div className="overlay">
-                {quality === "仅音频" ? "仅音频播放" : state || "等待连接"}
+                {quality === "仅音频"
+                  ? "仅音频播放"
+                  : state === "已连接"
+                    ? "媒体已连接，等待首帧"
+                    : state === "连接失败"
+                      ? "媒体连接失败"
+                      : "等待直播画面"}
               </div>
             )}
             <div className={"player-controls " + (!controls ? "hidden" : "")}>
@@ -379,6 +429,11 @@ export function Viewer({
             )}
             <button onClick={() => showDiag(!diag)}>连接诊断</button>
           </div>
+          {!hasPicture && quality !== "仅音频" && s?.iceProgress && (
+            <p role="status" className="notice">
+              {s.iceProgress}
+            </p>
+          )}
           <div className="panel output">
             <Field label="播放设备">
               <select

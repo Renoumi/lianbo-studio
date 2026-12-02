@@ -41,6 +41,7 @@ type Counters = {
 };
 export class Metrics {
   private last = new Map<string, Counters>();
+  private lastChecks?: { sent: number; replies: number };
   async read(pc: RTCPeerConnection, host: boolean): Promise<Sample> {
     const report = await pc.getStats(),
       rows = [...report.values()],
@@ -60,6 +61,34 @@ export class Metrics {
     result.localType = pair && report.get(pair.localCandidateId)?.candidateType;
     result.remoteType =
       pair && report.get(pair.remoteCandidateId)?.candidateType;
+    if (!pair) {
+      const types = (type: string) =>
+        [
+          ...new Set(
+            rows.filter((s) => s.type === type).map((s) => s.candidateType),
+          ),
+        ].join(" / ") || "等待收集";
+      const checks = rows.filter(
+        (s) =>
+          s.type === "candidate-pair" &&
+          typeof s.requestsSent === "number" &&
+          typeof s.responsesReceived === "number",
+      );
+      if (checks.length)
+        this.lastChecks = {
+          sent: checks.reduce((n, s) => n + s.requestsSent, 0),
+          replies: checks.reduce((n, s) => n + s.responsesReceived, 0),
+        };
+      const last = this.lastChecks;
+      result.iceProgress =
+        `已入房，正在建立媒体连接。本端候选 ${types("local-candidate")}，对端候选 ${types("remote-candidate")}。` +
+        (last
+          ? `最近采样的 ICE 探测已发 ${last.sent}，收到响应 ${last.replies}。`
+          : "") +
+        (last && last.sent >= 20 && !last.replies
+          ? "可尝试更换网络，或双方配置自己的 TURN 后重新入房。"
+          : "");
+    }
     for (const kind of ["audio", "video"]) {
       const s = rows.find(
         (v) =>

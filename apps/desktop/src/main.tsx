@@ -57,7 +57,7 @@ function App() {
           )}
           <div className="home-title">
             <h1>私人直播间</h1>
-            <p>分享你的桌面，或输入房间号观看直播。</p>
+            <p>分享你的桌面，或粘贴直播间链接观看。</p>
           </div>
           <div className="cards">
             <button
@@ -87,7 +87,7 @@ function App() {
                 ▷
               </span>
               <h2>加入直播</h2>
-              <p>输入房间号或粘贴直连邀请，观看直播。</p>
+              <p>粘贴直播间链接，或输入局域网房间号。</p>
               <strong>
                 打开播放器 <b>→</b>
               </strong>

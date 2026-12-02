@@ -4,8 +4,18 @@ import type { Incoming, Network } from "../protocol/types";
 const prefix = { offer: "LB1-I.", answer: "LB1-A." };
 type Kind = keyof typeof prefix;
 const maxCode = 32768;
-const failed =
-  "未能建立直连。可重新交换邀请；若两端网络限制打洞，可改用同一局域网或已配置的中继。";
+function candidates(sdp?: string) {
+  return (
+    [
+      ...new Set(
+        Array.from(
+          (sdp || "").matchAll(/^a=candidate:.*? typ (\w+)/gm),
+          (m) => m[1],
+        ),
+      ),
+    ].join(" / ") || "待交换"
+  );
+}
 
 function unpack(
   text: string,
@@ -14,7 +24,9 @@ function unpack(
   try {
     const code = text.trim();
     if (code.length > maxCode || !code.startsWith(prefix[kind])) throw Error();
-    const { id, room, sdp } = JSON.parse(atob(code.slice(prefix[kind].length)));
+    const { id, room, sdp, relay } = JSON.parse(
+      atob(code.slice(prefix[kind].length)),
+    );
     if (
       typeof id !== "string" ||
       !/^[a-f0-9-]{36}$/.test(id) ||
@@ -25,6 +37,7 @@ function unpack(
       !/^m=application /m.test(sdp) ||
       /^m=(audio|video) /m.test(sdp) ||
       !/^a=candidate:/m.test(sdp) ||
+      relay === true ||
       /^a=candidate:.* typ relay\b/im.test(sdp)
     )
       throw Error();
@@ -45,11 +58,17 @@ export class DirectLink {
   private channel: RTCDataChannel;
   private deadline: number;
   private closed = false;
+  private since = Date.now();
+  private lastCheck = "";
+  joined = false;
+  exchanged = false;
   private off?: () => void;
   private messages = Promise.resolve();
   onSignal?: (m: Incoming) => void;
   onReady?: () => void;
+  onChange?: () => void;
   onClose?: (reason: string) => void;
+  readonly relay = false;
 
   private constructor(
     readonly id: string,
@@ -68,7 +87,7 @@ export class DirectLink {
     );
     this.channel.onclose = () => this.close("直连已断开，请重新交换邀请");
     this.pc.onconnectionstatechange = () => {
-      if (this.pc.connectionState === "failed") this.close(failed);
+      if (this.pc.connectionState === "failed") this.connectionFailed();
     };
     if (host) {
       this.off = window.studio.onDirect(({ id, message }) => {
@@ -77,9 +96,9 @@ export class DirectLink {
           this.waitForClose();
           return;
         }
-        if (message.t === "welcome") clearTimeout(this.deadline);
+        if (message.t === "welcome") this.welcomed();
         if (message.t === "ended") this.channel.onclose = () => this.close();
-        void this.send(message).catch(() => this.close(failed));
+        void this.send(message).catch(() => this.close("邀请控制通道已断开"));
       });
     }
     this.channel.onopen = () => {
@@ -90,7 +109,7 @@ export class DirectLink {
       );
       if (host)
         void window.studio
-          .directGuest(id, "open")
+          .directGuest(id, "open", this.relay)
           .then(() => this.send({ t: "direct-ready" }))
           .catch(() => this.close("无法打开房主的本机房间"));
     };
@@ -103,7 +122,7 @@ export class DirectLink {
           if (host) await window.studio.directGuest(id, "send", m);
           else if (m.t === "direct-ready") this.onReady?.();
           else {
-            if (m.t === "welcome") clearTimeout(this.deadline);
+            if (m.t === "welcome") this.welcomed();
             this.onSignal?.(m);
           }
         })
@@ -117,6 +136,61 @@ export class DirectLink {
   static viewer(code: string, net: Network) {
     const { id, room, sdp } = unpack(code, "offer");
     return { link: new DirectLink(id, room, net, false), offer: sdp };
+  }
+  private checkInvitation(id: string, room: string) {
+    if (id !== this.id || room !== this.room)
+      throw Error("应答不属于这份邀请，请核对后重试");
+  }
+  private welcomed() {
+    this.joined = true;
+    clearTimeout(this.deadline);
+    this.onChange?.();
+  }
+  private get summary() {
+    return (
+      "本端候选 " +
+      candidates(this.pc.localDescription?.sdp) +
+      "，对端候选 " +
+      candidates(this.pc.remoteDescription?.sdp) +
+      (this.lastCheck ? "。" + this.lastCheck : "")
+    );
+  }
+  async progress() {
+    const rows = await this.pc.getStats();
+    let sent = 0,
+      received = 0,
+      measured = false,
+      paired = false;
+    for (const s of rows.values()) {
+      if (s.type !== "candidate-pair") continue;
+      if (s.state === "succeeded") paired = true;
+      if (
+        typeof s.requestsSent === "number" &&
+        typeof s.responsesReceived === "number"
+      ) {
+        measured = true;
+        sent += s.requestsSent;
+        received += s.responsesReceived;
+      }
+    }
+    if (measured)
+      this.lastCheck = "ICE 探测已发 " + sent + "，收到响应 " + received;
+    const elapsed = Math.floor((Date.now() - this.since) / 1000);
+    const phase = this.joined
+      ? "已入房，正在协商媒体"
+      : this.channel.readyState === "open"
+        ? "控制通道已连通，正在加入房间"
+        : paired
+          ? "网络路径已打通，正在建立加密通道"
+          : elapsed >= 35
+            ? "仍未建立网络路径，请检查下方探测结果"
+            : "正在探测两端网络路径";
+    return phase + " · " + elapsed + " 秒。" + this.summary;
+  }
+  private connectionFailed() {
+    this.close(
+      "直连失败。可以改用直播间链接入房，或更换网络重试。" + this.summary,
+    );
   }
   async code(offer?: string) {
     if (offer)
@@ -135,7 +209,7 @@ export class DirectLink {
         const changed = () => {
           if (this.pc.iceGatheringState === "complete") finish();
         };
-        const timer = setTimeout(finish, 8000);
+        const timer = setTimeout(finish, 20000);
         this.pc.addEventListener("icegatheringstatechange", changed);
         changed();
       });
@@ -144,20 +218,29 @@ export class DirectLink {
     if (this.closed || !sdp || !/^a=candidate:/m.test(sdp))
       throw Error("未收集到直连地址，请检查网络后重试");
     const code =
-      prefix[offer ? "answer" : "offer"] +
-      btoa(JSON.stringify({ id: this.id, room: this.room, sdp }));
+      prefix[this.host ? "offer" : "answer"] +
+      btoa(
+        JSON.stringify({
+          id: this.id,
+          room: this.room,
+          sdp,
+        }),
+      );
+    this.since = Date.now();
     if (code.length > maxCode)
       throw Error("直连地址过多，请减少网络接口后重试");
     return code;
   }
   async accept(code: string) {
     const { id, room, sdp } = unpack(code, "answer");
-    if (id !== this.id || room !== this.room)
-      throw Error("应答不属于这份邀请，请核对后重试");
+    this.checkInvitation(id, room);
     await this.pc.setRemoteDescription({ type: "answer", sdp });
+    this.exchanged = true;
+    this.onChange?.();
+    this.since = Date.now();
     clearTimeout(this.deadline);
     if (this.channel.readyState !== "open")
-      this.deadline = window.setTimeout(() => this.close(failed), 35000);
+      this.deadline = window.setTimeout(() => this.connectionFailed(), 35000);
   }
   async send(message: object) {
     if (

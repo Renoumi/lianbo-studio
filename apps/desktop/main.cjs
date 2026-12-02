@@ -195,6 +195,8 @@ async function connect(kind, room, url) {
       if (m.t === "welcome") {
         s.inRoom = true;
         s.hostRoom = m.id === m.state.host ? m.state.room : null;
+        s.hostRelay =
+          m.state.members.find((p) => p.id === m.id)?.relay === true;
       } else if (m.t === "ended") {
         s.inRoom = false;
         s.hostRoom = null;
@@ -251,6 +253,8 @@ ipc("direct-guest", async (id, action, value) => {
   if (action === "close") return closeGuest(id);
   if (!local || !socket?.hostRoom) throw Error("请先在本机创建房间");
   if (action === "open") {
+    if (value !== undefined && typeof value !== "boolean")
+      throw Error("无效的中继许可");
     if (directGuests.has(id) || directGuests.size >= 6)
       throw Error("直连邀请已使用或观众已满");
     const guest = new WebSocket(local.url, {
@@ -261,6 +265,7 @@ ipc("direct-guest", async (id, action, value) => {
       perMessageDeflate: false,
     });
     directGuests.set(id, guest);
+    guest.relayAllowed = value === true && socket.hostRelay === true;
     guest.on("message", (bytes) => {
       if (directGuests.get(id) === guest)
         send("direct-in", { id, message: JSON.parse(bytes.toString()) });
@@ -290,6 +295,7 @@ ipc("direct-guest", async (id, action, value) => {
     if (guest.joinStarted || value.room !== socket.hostRoom)
       throw Error("邀请已使用或不属于当前房间");
     guest.joinStarted = true;
+    guest.relayAllowed = guest.relayAllowed && value.relay === true;
   }
   const candidate =
     value.t === "ice"
@@ -297,10 +303,15 @@ ipc("direct-guest", async (id, action, value) => {
       : value.t === "sdp"
         ? value.desc.sdp
         : "";
-  if (/^(?:a=)?candidate:.* typ relay\b/im.test(candidate))
+  if (
+    !guest.relayAllowed &&
+    /^(?:a=)?candidate:.* typ relay\b/im.test(candidate)
+  )
     throw Error("直连邀请不接受中继候选地址");
   guest.send(
-    JSON.stringify(value.t === "join" ? { ...value, relay: false } : value),
+    JSON.stringify(
+      value.t === "join" ? { ...value, relay: guest.relayAllowed } : value,
+    ),
   );
 });
 ipc("sources", async () => {
@@ -606,7 +617,7 @@ app.whenReady().then(() => {
           "Content-Type":
             mime[path.extname(file)] || "application/octet-stream",
           "Content-Security-Policy":
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://ntfy.sh; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'",
         },
       });
     } catch {

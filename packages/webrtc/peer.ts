@@ -86,11 +86,19 @@ export class Peer {
     private media: (s: MediaStream) => void,
     private status: (s: string) => void,
     private fail: (s: string) => void,
+    roomChannel?: (channel: RTCDataChannel) => void,
   ) {
     this.pc = new RTCPeerConnection({
       iceServers: iceServers(network, relay),
       bundlePolicy: "max-bundle",
     });
+    if (roomChannel) {
+      if (host) roomChannel(this.pc.createDataChannel("lianbo-room-v2"));
+      else
+        this.pc.ondatachannel = ({ channel }) => {
+          if (channel.label === "lianbo-room-v2") roomChannel(channel);
+        };
+    }
     this.pc.onicecandidate = ({ candidate }) => {
       if (candidate)
         void this.send({ t: "ice", to: id, ice: candidate.toJSON() }).catch(
@@ -122,7 +130,7 @@ export class Peer {
           this.status("正在协商");
       }
     };
-    this.arm(14000);
+    this.arm(30000);
   }
   private arm(ms: number) {
     clearTimeout(this.timer);
@@ -136,7 +144,7 @@ export class Peer {
       void (this.host ? this.offer(true) : this.send({ t: "restart" })).catch(
         () => {},
       );
-      this.arm(10000);
+      this.arm(30000);
     }, ms);
   }
   private queue<T>(f: () => Promise<T>): Promise<T> {

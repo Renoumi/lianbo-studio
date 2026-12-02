@@ -60,6 +60,7 @@ export interface Network {
 }
 export type Sample = {
   route: string;
+  iceProgress?: string;
   localType?: string;
   remoteType?: string;
   width?: number;

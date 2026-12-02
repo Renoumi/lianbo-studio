@@ -18,6 +18,8 @@ import {
   validateEncoding,
 } from "./settings";
 import { useRoom } from "./session-hook";
+import { DirectProgress } from "./DirectProgress";
+import { serverRoomLink } from "../../../packages/webrtc/room-link";
 
 export function Host({
   net,
@@ -497,17 +499,17 @@ export function Host({
                     {state!.room}
                   </div>
                   <div className="row">
-                    {["复制房间号", "复制邀请"].map((text, i) => (
+                    {(net.url
+                      ? ["复制房间号", "复制直播间链接"]
+                      : ["复制房间号"]
+                    ).map((text, i) => (
                       <button
                         key={i}
                         onClick={() =>
                           void run(async () => {
                             await window.studio.copy(
                               i
-                                ? "联播 Studio · 房间 " +
-                                    state!.room +
-                                    " · " +
-                                    (net.url || "局域网自动发现")
+                                ? serverRoomLink(state!.room, net.url)
                                 : state!.room,
                             );
                             copyStatus("已复制");
@@ -521,68 +523,96 @@ export function Host({
                   </div>
                   {!net.url && (
                     <section className="direct-invite">
-                      <h3>跨网络 P2P 直连</h3>
-                      {session!.inviteCode ? (
-                        <>
-                          <Field label="发给观众的直连邀请">
-                            <textarea
-                              readOnly
-                              value={session!.inviteCode}
-                              onFocus={(e) => e.target.select()}
-                            />
-                          </Field>
-                          <Field label="粘贴观众的应答">
-                            <textarea
-                              value={answer}
-                              maxLength={32768}
-                              onChange={(e) => setAnswer(e.target.value)}
-                            />
-                          </Field>
-                          <div className="row">
-                            <button
-                              disabled={busy || !answer.trim()}
-                              onClick={() =>
-                                void run(async () => {
-                                  await session!.acceptAnswer(answer);
-                                  setAnswer("");
-                                  setNotice("已接收应答，正在与观众直连");
-                                })
-                              }
-                            >
-                              确认直连
-                            </button>
-                            <button
-                              disabled={busy}
-                              onClick={() => {
-                                session!.cancelInvite();
-                                setAnswer("");
-                              }}
-                            >
-                              取消邀请
-                            </button>
-                          </div>
-                        </>
-                      ) : (
-                        <button
-                          disabled={
-                            busy ||
-                            state!.locked ||
-                            viewers.length >= state!.limit
-                          }
-                          onClick={() =>
-                            void run(async () => {
-                              setAnswer("");
-                              const code = await session!.createInvite();
-                              await window.studio.copy(code);
-                              setNotice(
-                                "直连邀请已复制。发给一位观众，然后粘贴对方的应答。",
-                              );
-                            })
-                          }
-                        >
-                          生成并复制直连邀请
-                        </button>
+                      <h3>邀请观众</h3>
+                      <button
+                        className="primary"
+                        disabled={busy || state!.locked}
+                        onClick={() =>
+                          void run(async () => {
+                            const url = await session!.shareRoom();
+                            await window.studio.copy(url);
+                            setNotice(
+                              "直播间链接已复制。观众粘贴链接即可加入。",
+                            );
+                          })
+                        }
+                      >
+                        复制直播间链接
+                      </button>
+                      <p>
+                        通过 ntfy.sh
+                        交换加密的连接信息。直播期间可把同一链接发给多位观众。
+                      </p>
+                      {session!.publicStatus && (
+                        <small>{session!.publicStatus}</small>
                       )}
+                      {session!.checkingLinks.map((link) => (
+                        <DirectProgress key={link.id} link={link} />
+                      ))}
+                      <details>
+                        <summary>手动交换邀请与应答</summary>
+                        {session!.inviteCode ? (
+                          <>
+                            <Field label="发给观众的直连邀请">
+                              <textarea
+                                readOnly
+                                value={session!.inviteCode}
+                                onFocus={(e) => e.target.select()}
+                              />
+                            </Field>
+                            <Field label="粘贴观众的应答">
+                              <textarea
+                                value={answer}
+                                maxLength={32768}
+                                onChange={(e) => setAnswer(e.target.value)}
+                              />
+                            </Field>
+                            <div className="row">
+                              <button
+                                disabled={busy || !answer.trim()}
+                                onClick={() =>
+                                  void run(async () => {
+                                    await session!.acceptAnswer(answer);
+                                    setAnswer("");
+                                    setNotice("已接收应答，正在与观众直连");
+                                  })
+                                }
+                              >
+                                确认直连
+                              </button>
+                              <button
+                                disabled={busy}
+                                onClick={() => {
+                                  session!.cancelInvite();
+                                  setAnswer("");
+                                }}
+                              >
+                                取消邀请
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <button
+                            disabled={
+                              busy ||
+                              state!.locked ||
+                              viewers.length >= state!.limit
+                            }
+                            onClick={() =>
+                              void run(async () => {
+                                setAnswer("");
+                                const code = await session!.createInvite();
+                                await window.studio.copy(code);
+                                setNotice(
+                                  "直连邀请已复制。发给一位观众，然后粘贴对方的应答。",
+                                );
+                              })
+                            }
+                          >
+                            生成并复制直连邀请
+                          </button>
+                        )}
+                      </details>
                     </section>
                   )}
                 </>
@@ -643,6 +673,12 @@ export function Host({
                             : "信令重连中"}{" "}
                           · {m.quality}
                         </small>
+                        {m.online &&
+                          session!.samples.get(m.id)?.iceProgress && (
+                            <small>
+                              {session!.samples.get(m.id)!.iceProgress}
+                            </small>
+                          )}
                       </div>
                       <button
                         onClick={() =>
