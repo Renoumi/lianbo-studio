@@ -3,6 +3,7 @@ const dgram = require("node:dgram"),
   tls = require("node:tls");
 const { X509Certificate, randomUUID, randomInt } = require("node:crypto");
 const { startServer } = require("../signaling/server.cjs");
+const { roomPort } = require("./address-link.cjs");
 const GROUP = "239.255.73.24",
   PORT = 43917;
 const addresses = () =>
@@ -26,11 +27,24 @@ async function hostLan() {
     algorithm: "sha256",
   });
   const pin = new X509Certificate(cert.cert).fingerprint256;
-  const server = await startServer({
-    port: 0,
-    host: "0.0.0.0",
-    tls: { key: cert.private, cert: cert.cert },
-  });
+  const listen = async (host) => {
+    const open = (port) =>
+      startServer({ port, host, tls: { key: cert.private, cert: cert.cert } });
+    try {
+      return await open(roomPort);
+    } catch (e) {
+      if (e.code !== "EADDRINUSE") throw e;
+      return open(0);
+    }
+  };
+  let server;
+  try {
+    server = await listen("::");
+  } catch (e) {
+    if (!["EAFNOSUPPORT", "EADDRNOTAVAIL", "EPROTONOSUPPORT"].includes(e.code))
+      throw e;
+    server = await listen("0.0.0.0");
+  }
   const udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
   let discovery = true;
   try {
@@ -67,6 +81,7 @@ async function hostLan() {
   }
   return {
     url: "wss://127.0.0.1:" + server.port + "/signal",
+    port: server.port,
     pin,
     discovery,
     close: async () => {
@@ -159,7 +174,7 @@ function pinnedOptions(url, pin) {
   return {
     createConnection: (_opts, callback) => {
       const sock = tls.connect({
-        host: u.hostname,
+        host: u.hostname.replace(/^\[|\]$/g, ""),
         port: Number(u.port),
         rejectUnauthorized: false,
       });

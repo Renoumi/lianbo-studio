@@ -170,6 +170,9 @@ export class LiveSession {
         password,
         limit,
         relay: this.direct?.relay ?? this.net.allowRelay,
+        ...(this.net.url.startsWith("lianbo://direct/")
+          ? { addressOnly: true }
+          : {}),
       });
       await welcomed;
     } finally {
@@ -212,8 +215,9 @@ export class LiveSession {
       this.id = m.id;
       this.token = m.token;
       this.connected = true;
-      this.signal =
-        this.direct instanceof RoomPipe
+      this.signal = this.net.url.startsWith("lianbo://direct/")
+        ? "已直接连接房主"
+        : this.direct instanceof RoomPipe
           ? "已通过链接入房"
           : this.direct
             ? "房间控制通道已连接"
@@ -275,11 +279,17 @@ export class LiveSession {
       if (!peer) {
         if (this.direct instanceof RoomPipe && !mediaArrived) continue;
         this.states.set(m.id, "正在协商");
+        const addressOnly =
+          m.addressOnly || this.net.url.startsWith("lianbo://direct/");
         peer = new Peer(
           m.id,
           isHost,
-          this.net,
-          (this.direct?.relay ?? this.net.allowRelay) && m.relay,
+          addressOnly
+            ? { ...this.net, stun: "", turn: "", allowRelay: false }
+            : this.net,
+          !addressOnly &&
+            (this.direct?.relay ?? this.net.allowRelay) &&
+            m.relay,
           (data) => this.send(data),
           (stream) => {
             this.stream = stream;

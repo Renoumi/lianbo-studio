@@ -21,6 +21,7 @@ function valid(m) {
         m.name.trim().length > 0 &&
         string(m.password, 128) &&
         typeof m.relay === "boolean" &&
+        (m.addressOnly === undefined || typeof m.addressOnly === "boolean") &&
         (m.t !== "create" || integer(m.limit, 1, 5))
       );
     case "resume":

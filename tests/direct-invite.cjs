@@ -8,6 +8,8 @@ const path = require("node:path");
 async function main() {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), "lianbo-direct-"));
   const apps = [];
+  const addressMode = !!process.env.LIANBO_ADDRESS;
+  const linkMode = addressMode || !!process.env.LIANBO_LINK;
   const title =
     "Direct fixture " + require("node:crypto").randomUUID().slice(0, 8);
   async function launch(name, fixture = false) {
@@ -39,12 +41,56 @@ async function main() {
     const { page: host, app: hostApp } = await launch("host");
     const { page: viewer, app: viewerApp } = await launch("viewer");
     // A direct viewer must work even when signaling socket access is unavailable.
-    await viewerApp.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler("connect");
-      ipcMain.handle("connect", () => {
-        throw Error("Independent signaling disabled in test");
+    if (!addressMode)
+      await viewerApp.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler("connect");
+        ipcMain.handle("connect", () => {
+          throw Error("Independent signaling disabled in test");
+        });
       });
-    });
+    if (addressMode) {
+      for (const p of [host, viewer])
+        await p.route("https://**/*", (route) => route.abort());
+      await host.evaluate(() => {
+        const proto = RTCPeerConnection.prototype,
+          describe = proto.setRemoteDescription;
+        proto.setRemoteDescription = function (d) {
+          return describe.call(this, {
+            ...d,
+            sdp: d.sdp
+              .split("\r\n")
+              .filter((l) => !l.startsWith("a=candidate:"))
+              .join("\r\n"),
+          });
+        };
+        proto.addIceCandidate = () => Promise.resolve();
+      });
+      // Simulate a routed network without multicast DNS. The viewer can use
+      // only the numeric UDP candidate at the address in the invitation.
+      await viewer.evaluate(() => {
+        const proto = RTCPeerConnection.prototype;
+        const describe = proto.setRemoteDescription,
+          add = proto.addIceCandidate;
+        const usable = (c) =>
+          /^candidate:d\S* 1 udp \d+ [\da-fA-F:.]+ /i.test(c);
+        proto.setRemoteDescription = function (d) {
+          return describe.call(this, {
+            ...d,
+            sdp: d.sdp
+              .split("\r\n")
+              .filter(
+                (l) => !l.startsWith("a=candidate:") || usable(l.slice(2)),
+              )
+              .join("\r\n"),
+          });
+        };
+        proto.addIceCandidate = function (c) {
+          return !c?.candidate || usable(c.candidate)
+            ? add.call(this, c)
+            : Promise.resolve();
+        };
+      });
+    }
     for (const p of [host, viewer]) {
       await p.getByRole("button", { name: "网络设置" }).click();
       await p.getByLabel("STUN 地址", { exact: false }).fill("");
@@ -90,7 +136,7 @@ async function main() {
     await host.getByRole("button", { name: "开始直播" }).click();
     await host.getByTestId("room-number").waitFor();
     await viewer.getByRole("button", { name: /加入直播/ }).click();
-    if (!process.env.LIANBO_LINK) {
+    if (!linkMode) {
       await host.getByText("手动交换邀请与应答").click();
       await viewer.getByRole("button", { name: "直连邀请" }).click();
     }
@@ -121,16 +167,27 @@ async function main() {
       await host.getByLabel("粘贴观众的应答").fill(code);
       await accept.click();
     }
-    if (process.env.LIANBO_LINK) {
-      await host.getByRole("button", { name: "复制直播间链接" }).click();
+    if (linkMode) {
+      if (!addressMode)
+        await host.getByText("其他方式：通过公共服务交换连接信息").click();
+      await host
+        .getByRole("button", {
+          name: addressMode ? "复制直播间链接" : "复制公共联机链接",
+        })
+        .click();
       try {
-        await host.getByText(/直播间链接已复制/).waitFor();
+        await host
+          .getByText(addressMode ? /直播间链接已复制/ : /公共联机链接已复制/)
+          .waitFor();
       } catch (err) {
         console.error("Host:", await host.locator(".notice").allTextContents());
         throw err;
       }
       const url = await copy(hostApp);
-      assert.match(url, /^lianbo:\/\/join\//);
+      assert.match(
+        url,
+        addressMode ? /^lianbo:\/\/direct\// : /^lianbo:\/\/join\//,
+      );
       if (process.env.LIANBO_NO_HOST_OFFER) {
         await host.evaluate(() => {
           RTCPeerConnection.prototype.createOffer = async () => {
@@ -204,6 +261,38 @@ async function main() {
         video.getVideoPlaybackQuality().totalVideoFrames > 5
       );
     });
+    if (addressMode) {
+      const ip = new URL(await copy(hostApp)).searchParams.get("host");
+      const path = await viewer.evaluate(async (ip) => {
+        const pc = window.testConnections.find(
+          (p) => p.connectionState === "connected",
+        );
+        const report = await pc.getStats();
+        const transport = [...report.values()].find(
+          (r) => r.type === "transport" && r.selectedCandidatePairId,
+        );
+        const pair = report.get(transport.selectedCandidatePairId);
+        const target = report.get(pair.remoteCandidateId);
+        const video = [...report.values()].find(
+          (s) => s.type === "inbound-rtp" && s.kind === "video",
+        );
+        return {
+          matches: target.address === ip,
+          port: target.port,
+          protocol: target.protocol,
+          frames: video.framesDecoded,
+        };
+      }, ip);
+      assert.ok(
+        path.matches &&
+          path.port >= 43920 &&
+          path.port <= 43951 &&
+          path.protocol === "udp" &&
+          path.frames > 0,
+        JSON.stringify(path),
+      );
+      console.log("Selected fixed-address UDP route", JSON.stringify(path));
+    }
     await viewer.getByRole("button", { name: "连接诊断" }).click();
     await viewer.waitForFunction(
       (relay) =>
@@ -212,7 +301,7 @@ async function main() {
         ),
       !!process.env.LIANBO_MUTUAL,
     );
-    if (process.env.LIANBO_LINK) {
+    if (linkMode) {
       for (const p of [host, viewer]) {
         const pcs = await p.evaluate(() =>
           window.testConnections
@@ -225,6 +314,14 @@ async function main() {
         );
         assert.equal(pcs.length, 1);
         assert.ok(pcs.every((turn) => turn === !!process.env.LIANBO_MUTUAL));
+        if (addressMode)
+          assert.ok(
+            await p.evaluate(() =>
+              window.testConnections
+                .filter((pc) => pc.connectionState === "connected")
+                .every((pc) => pc.getConfiguration().iceServers.length === 0),
+            ),
+          );
       }
     }
     await viewer.locator(".player").hover();
@@ -236,7 +333,11 @@ async function main() {
     await host.getByRole("button", { name: "结束直播" }).click();
     await viewer.getByText("房主结束了直播", { exact: true }).waitFor();
     console.log(
-      (process.env.LIANBO_LINK ? "Shared room link" : "Manual invitation") +
+      (addressMode
+        ? "Direct IP link (external HTTPS and mDNS unavailable)"
+        : linkMode
+          ? "Shared room link"
+          : "Manual invitation") +
         " passed: room password, decoded video, measured ICE path, quality change and host teardown.",
     );
   } finally {

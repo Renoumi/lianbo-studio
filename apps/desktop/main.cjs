@@ -22,6 +22,13 @@ const {
   availableCode,
   pinnedOptions,
 } = require("./lan.cjs");
+const {
+  mediaPorts,
+  listAddresses,
+  makeAddressLink,
+  parseAddressLink,
+  addressCandidate,
+} = require("./address-link.cjs");
 const execAsync = promisify(execFile),
   origin = "app://studio";
 protocol.registerSchemesAsPrivileged([
@@ -165,7 +172,15 @@ async function connect(kind, room, url) {
       local = null;
     }
     endpoint = null;
-    if (url) {
+    if (
+      kind === "viewer" &&
+      typeof url === "string" &&
+      url.startsWith("lianbo://direct/")
+    ) {
+      const direct = parseAddressLink(url);
+      if (direct.room !== room) throw Error("链接房间号不匹配");
+      endpoint = direct;
+    } else if (url) {
       endpoint = { url: isCustomUrl(url) };
     } else if (kind === "host") {
       const l = await hostLan();
@@ -180,6 +195,7 @@ async function connect(kind, room, url) {
     } else throw Error("房间号须为 4～32 位字母、数字、下划线或短横线");
   }
   if (!endpoint || connEpoch !== epoch) throw Error("连接已取消");
+  const address = endpoint.address;
   const s = new WebSocket(endpoint.url, {
     ...pinnedOptions(endpoint.url, endpoint.pin),
     origin,
@@ -192,6 +208,17 @@ async function connect(kind, room, url) {
     if (s !== socket || binary) return;
     try {
       const m = JSON.parse(bytes.toString());
+      if (address && m.t === "sdp" && m.desc?.type === "offer") {
+        m.desc.sdp = m.desc.sdp
+          .split("\r\n")
+          .flatMap((line) => {
+            const extra =
+              line.startsWith("a=candidate:") &&
+              addressCandidate(line.slice(2), address);
+            return extra ? [line, "a=" + extra] : [line];
+          })
+          .join("\r\n");
+      }
       if (m.t === "welcome") {
         s.inRoom = true;
         s.hostRoom = m.id === m.state.host ? m.state.room : null;
@@ -202,6 +229,11 @@ async function connect(kind, room, url) {
         s.hostRoom = null;
       }
       send("signal-in", m);
+      if (address && m.t === "ice" && typeof m.ice?.candidate === "string") {
+        const extra = addressCandidate(m.ice.candidate, address);
+        if (extra)
+          send("signal-in", { ...m, ice: { ...m.ice, candidate: extra } });
+      }
       if (m.t === "welcome" && local?.discovery === false)
         send("signal-in", {
           t: "error",
@@ -217,13 +249,28 @@ async function connect(kind, room, url) {
   await new Promise((ok, bad) => {
     s.once("open", ok);
     s.once("error", () =>
-      bad(Error("无法连接信令服务器，请检查地址、证书和网络。")),
+      bad(
+        Error(
+          address
+            ? "联系不到链接中的房主。请确认房主仍在直播、地址可从观众网络访问，并检查 TCP 端口映射和房间证书。"
+            : "无法连接信令服务器，请检查地址、证书和网络。",
+        ),
+      ),
     );
     s.once("close", () => bad(Error("信令连接已关闭")));
   });
   s.on("error", () => {});
 }
 ipc("connect", connect);
+ipc("address-room", (link) => parseAddressLink(link).room);
+ipc("host-addresses", () => {
+  if (!local || !socket?.hostRoom) throw Error("请先在本机开播");
+  return { addresses: listAddresses(), port: local.port };
+});
+ipc("host-address-link", (address) => {
+  if (!local || !socket?.hostRoom) throw Error("请先在本机开播");
+  return makeAddressLink(socket.hostRoom, address, local.port, local.pin);
+});
 ipc("signal", async (m) => {
   if (!valid(m) || socket?.readyState !== WebSocket.OPEN)
     throw Error("信令未连接");
@@ -563,6 +610,8 @@ ipc("export", async (rows) => {
             "bandwidth",
             "cpu",
             "audioKbps",
+            "iceRequests",
+            "iceResponses",
             "gpuEncode",
             "gpuDecode",
           ].includes(k) &&
@@ -576,6 +625,8 @@ ipc("export", async (rows) => {
               "直连（地址不可见）",
               "等待连接",
               "正在协商",
+              "媒体连接失败",
+              "探测暂无响应",
             ].includes(v)) ||
           (["localType", "remoteType"].includes(k) &&
             ["host", "srflx", "prflx", "relay"].includes(v)) ||
@@ -692,6 +743,7 @@ app.whenReady().then(() => {
     win = null;
     void cleanup();
   });
+  win.webContents.setWebRTCUDPPortRange(mediaPorts);
   win.loadURL(origin + "/");
 });
 app.on("window-all-closed", () => app.quit());

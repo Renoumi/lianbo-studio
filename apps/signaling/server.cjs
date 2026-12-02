@@ -80,6 +80,7 @@ function startServer({
         name: p.name,
         online: !!p.sock,
         relay: p.relay,
+        ...(p.addressOnly ? { addressOnly: true } : {}),
         quality: p.quality,
       })),
     };
@@ -132,7 +133,8 @@ function startServer({
       id: crypto.randomUUID(),
       room: r,
       name: m.name.trim(),
-      relay: m.relay,
+      relay: m.addressOnly !== true && m.relay,
+      addressOnly: m.addressOnly === true,
       quality: "自动",
       token: crypto.randomBytes(32).toString("base64url"),
     };
@@ -308,7 +310,10 @@ function startServer({
   }, 15000);
   sweep.unref();
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
+    server.once("error", (e) => {
+      clearInterval(sweep);
+      reject(e);
+    });
     server.listen(port, host, () =>
       resolve({
         port: server.address().port,

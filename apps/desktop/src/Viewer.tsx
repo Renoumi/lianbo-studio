@@ -57,7 +57,17 @@ export function Viewer({
   }
   async function join() {
     if (!directMode) {
-      if (room.trim().startsWith("lianbo://server/")) {
+      if (room.trim().startsWith("lianbo://direct/")) {
+        const link = room.trim();
+        const id = await window.studio.addressRoom(link);
+        await enter(id, name, pw, 5, undefined, {
+          ...net,
+          url: link,
+          stun: "",
+          turn: "",
+          allowRelay: false,
+        });
+      } else if (room.trim().startsWith("lianbo://server/")) {
         const s = parseServerRoomLink(room);
         await enter(s.room, name, pw, 5, undefined, { ...net, url: s.url });
       } else if (room.trim().startsWith("lianbo:")) {
@@ -417,8 +427,11 @@ export function Viewer({
           <div className="toolbar">
             <span>
               房间 {session!.room!.room} ·{" "}
-              {state === "已连接" ? s?.route || state : state} ·{" "}
-              {session!.signal}
+              {state === "已连接" ||
+              (state === "正在协商" && s?.route === "探测暂无响应")
+                ? s?.route || state
+                : state}{" "}
+              · {session!.signal}
             </span>
             {state === "连接失败" && (
               <button

@@ -110,8 +110,9 @@ async function main() {
       await page.getByRole("button", { name: /创建直播/ }).click();
       await page.getByLabel("显示器或窗口").selectOption({ label: title });
       await page.getByRole("button", { name: "开始直播" }).click();
-      await page.getByRole("button", { name: "复制直播间链接" }).click();
-      await page.getByText(/直播间链接已复制/).waitFor();
+      await page.getByText("其他方式：通过公共服务交换连接信息").click();
+      await page.getByRole("button", { name: "复制公共联机链接" }).click();
+      await page.getByText(/公共联机链接已复制/).waitFor();
       const url = await app.evaluate(() => global.testLink);
       const linkFile = process.env.LIANBO_QA_LINK_FILE;
       assert.ok(linkFile && /^lianbo:\/\/join\//.test(url));

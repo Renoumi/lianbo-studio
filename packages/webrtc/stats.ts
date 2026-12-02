@@ -80,13 +80,20 @@ export class Metrics {
           replies: checks.reduce((n, s) => n + s.responsesReceived, 0),
         };
       const last = this.lastChecks;
+      if (checks.length && last) {
+        result.iceRequests = last.sent;
+        result.iceResponses = last.replies;
+      }
+      if (pc.iceConnectionState === "failed") result.route = "媒体连接失败";
+      else if (last && last.sent >= 20 && !last.replies)
+        result.route = "探测暂无响应";
       result.iceProgress =
         `已入房，正在建立媒体连接。本端候选 ${types("local-candidate")}，对端候选 ${types("remote-candidate")}。` +
         (last
           ? `最近采样的 ICE 探测已发 ${last.sent}，收到响应 ${last.replies}。`
           : "") +
         (last && last.sent >= 20 && !last.replies
-          ? "可尝试更换网络，或双方配置自己的 TURN 后重新入房。"
+          ? "请核对两端网络是否互通。使用主机 IP 链接时，请检查房主的 UDP 43920–43951 是否可达。"
           : "");
     }
     for (const kind of ["audio", "video"]) {

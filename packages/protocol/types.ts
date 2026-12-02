@@ -2,6 +2,7 @@ export type Quality =
   "原画" | "超清" | "高清" | "标清" | "流畅" | "自动" | "仅音频";
 export type Role = "host" | "viewer";
 export interface Member {
+  addressOnly?: boolean;
   id: string;
   name: string;
   online: boolean;
@@ -61,6 +62,8 @@ export interface Network {
 export type Sample = {
   route: string;
   iceProgress?: string;
+  iceRequests?: number;
+  iceResponses?: number;
   localType?: string;
   remoteType?: string;
   width?: number;
@@ -80,6 +83,12 @@ export type Sample = {
   sample: number;
 };
 interface Studio {
+  hostAddresses(): Promise<{
+    addresses: { name: string; address: string }[];
+    port: number;
+  }>;
+  hostAddressLink(address: string): Promise<string>;
+  addressRoom(link: string): Promise<string>;
   wgcStart(id: string): Promise<{ key: string; width: number; height: number }>;
   wgcFrame(key: string): Promise<Uint8Array | null>;
   wgcStop(key: string): Promise<void>;

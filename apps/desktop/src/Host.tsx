@@ -50,6 +50,11 @@ export function Host({
     [lost, setLost] = useState(false),
     [copied, copyStatus] = useState(""),
     [answer, setAnswer] = useState(""),
+    [interfaces, setInterfaces] = useState<{ name: string; address: string }[]>(
+      [],
+    ),
+    [address, setAddress] = useState(""),
+    [listenPort, setListenPort] = useState(0),
     [tab, setTab] = useState("采集");
   const video = useRef<VideoCapture | null>(null),
     audio = useRef<AudioCapture | null>(null),
@@ -67,6 +72,24 @@ export function Host({
   const live = !!session?.room,
     sessionRef = useRef(session);
   sessionRef.current = session;
+  useEffect(() => {
+    if (!live || net.url) return;
+    let active = true;
+    window.studio
+      .hostAddresses()
+      .then((info) => {
+        if (!active) return;
+        setInterfaces(info.addresses);
+        setListenPort(info.port);
+        setAddress(info.addresses[0]?.address || "");
+      })
+      .catch((e) => {
+        if (active) setNotice(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [live, net.url]);
   function lostVideo(message: string) {
     video.current?.pause(true);
     audio.current?.gain(0);
@@ -524,15 +547,32 @@ export function Host({
                   {!net.url && (
                     <section className="direct-invite">
                       <h3>邀请观众</h3>
+                      <Field label="观众可访问的房主 IP">
+                        <input
+                          list="host-addresses"
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="本机、虚拟局域网或已映射的公网 IP"
+                        />
+                      </Field>
+                      <datalist id="host-addresses">
+                        {interfaces.map((x) => (
+                          <option key={x.name + x.address} value={x.address}>
+                            {x.name}
+                          </option>
+                        ))}
+                      </datalist>
                       <button
                         className="primary"
-                        disabled={busy || state!.locked}
+                        disabled={busy || state!.locked || !address.trim()}
                         onClick={() =>
                           void run(async () => {
-                            const url = await session!.shareRoom();
+                            const url = await window.studio.hostAddressLink(
+                              address.trim(),
+                            );
                             await window.studio.copy(url);
                             setNotice(
-                              "直播间链接已复制。观众粘贴链接即可加入。",
+                              "直播间链接已复制。观众粘贴链接就会直接连接这台电脑。",
                             );
                           })
                         }
@@ -540,12 +580,31 @@ export function Host({
                         复制直播间链接
                       </button>
                       <p>
-                        通过 ntfy.sh
-                        交换加密的连接信息。直播期间可把同一链接发给多位观众。
+                        房间和画面均直接连接房主。局域网或自建虚拟网使用对应网卡的地址。不同网络使用可达公网地址；经路由器映射时，保持内外端口相同（房间
+                        TCP {listenPort || "…"}，媒体 UDP 43920–43951）。
                       </p>
-                      {session!.publicStatus && (
-                        <small>{session!.publicStatus}</small>
-                      )}
+                      <details>
+                        <summary>其他方式：通过公共服务交换连接信息</summary>
+                        <p>
+                          两端使用 ntfy.sh 交换加密信令，媒体由 WebRTC 传输。
+                        </p>
+                        <button
+                          disabled={busy || state!.locked}
+                          onClick={() =>
+                            void run(async () => {
+                              await window.studio.copy(
+                                await session!.shareRoom(),
+                              );
+                              setNotice("公共联机链接已复制。");
+                            })
+                          }
+                        >
+                          复制公共联机链接
+                        </button>
+                        {session!.publicStatus && (
+                          <small>{session!.publicStatus}</small>
+                        )}
+                      </details>
                       {session!.checkingLinks.map((link) => (
                         <DirectProgress key={link.id} link={link} />
                       ))}
