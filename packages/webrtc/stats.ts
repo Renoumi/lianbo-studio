@@ -19,6 +19,7 @@ export function route(report: RTCStatsReport) {
     ips = [local?.address, remote?.address];
   let label = "直连（地址不可见）";
   if (types.includes("relay")) label = "TURN 中继";
+  else if (remote.foundation === "frp1") label = "UDP 隧道";
   else if (
     types.every((v) => v === "host") &&
     (ips.every((ip) => privateAddress(ip) || ip?.endsWith(".local")) ||

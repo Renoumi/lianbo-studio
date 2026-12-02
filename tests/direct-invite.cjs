@@ -9,15 +9,21 @@ async function main() {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), "lianbo-direct-"));
   const apps = [];
   const addressMode = !!process.env.LIANBO_ADDRESS;
+  const tunnelUdp = Number(process.env.LIANBO_TUNNEL_UDP);
   const linkMode = addressMode || !!process.env.LIANBO_LINK;
   const title =
     "Direct fixture " + require("node:crypto").randomUUID().slice(0, 8);
   async function launch(name, fixture = false) {
     const packaged = !fixture && process.env.LIANBO_EXE;
     const app = await electron.launch({
-      executablePath: packaged || require("electron"),
+      executablePath:
+        (name === "viewer" && process.env.LIANBO_VIEWER_EXE) ||
+        packaged ||
+        require("electron"),
       args: [
-        ...(!packaged ? [fixture ? "tests/fixture.cjs" : "."] : []),
+        ...(!packaged && !(name === "viewer" && process.env.LIANBO_VIEWER_EXE)
+          ? [fixture ? "tests/fixture.cjs" : "."]
+          : []),
         "--user-data-dir=" + path.join(folder, name),
         ...(fixture ? ["--fixture-title=" + title] : []),
       ],
@@ -67,12 +73,15 @@ async function main() {
       });
       // Simulate a routed network without multicast DNS. The viewer can use
       // only the numeric UDP candidate at the address in the invitation.
-      await viewer.evaluate(() => {
+      await viewer.evaluate((tunnelPort) => {
         const proto = RTCPeerConnection.prototype;
         const describe = proto.setRemoteDescription,
           add = proto.addIceCandidate;
         const usable = (c) =>
-          /^candidate:d\S* 1 udp \d+ [\da-fA-F:.]+ /i.test(c);
+          tunnelPort
+            ? c.startsWith("candidate:frp1 ") &&
+              Number(c.split(" ")[5]) === tunnelPort
+            : /^candidate:d\S* 1 udp \d+ [\da-fA-F:.]+ /i.test(c);
         proto.setRemoteDescription = function (d) {
           return describe.call(this, {
             ...d,
@@ -89,7 +98,7 @@ async function main() {
             ? add.call(this, c)
             : Promise.resolve();
         };
-      });
+      }, tunnelUdp);
     }
     for (const p of [host, viewer]) {
       await p.getByRole("button", { name: "网络设置" }).click();
@@ -130,7 +139,9 @@ async function main() {
     }
     await host.getByRole("button", { name: /创建直播/ }).click();
     await host.getByLabel("显示器或窗口").selectOption({ label: title });
-    await host.getByLabel("采集模式").selectOption("default");
+    await host
+      .getByLabel("采集模式")
+      .selectOption(tunnelUdp ? "none" : "default");
     await host.getByRole("button", { name: "房间", exact: true }).click();
     await host.getByLabel("房间密码").fill("direct-test");
     await host.getByRole("button", { name: "开始直播" }).click();
@@ -168,6 +179,24 @@ async function main() {
       await accept.click();
     }
     if (linkMode) {
+      if (tunnelUdp) {
+        await host.getByLabel("使用 SakuraFrp 等端口隧道").check();
+        await host
+          .getByLabel("观众可访问的房主 IP")
+          .fill(process.env.LIANBO_TUNNEL_IP);
+        const local = await hostApp.evaluate(async ({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
+            "window.studio.hostAddresses()",
+          ),
+        );
+        await host
+          .getByLabel("房间隧道公网 TCP 端口")
+          .fill(process.env.LIANBO_TUNNEL_TCP || String(local.port));
+        await host.getByLabel("媒体隧道公网 UDP 端口").fill(String(tunnelUdp));
+        await host
+          .getByLabel("媒体隧道本地 UDP 端口")
+          .fill(process.env.LIANBO_TUNNEL_LOCAL || "43920");
+      }
       if (!addressMode)
         await host.getByText("其他方式：通过公共服务交换连接信息").click();
       await host
@@ -254,13 +283,16 @@ async function main() {
       await viewer.getByText("房间号或密码错误").waitFor();
       await exchange("direct-test");
     }
-    await viewer.waitForFunction(() => {
-      const video = document.querySelector(".player video");
-      return (
-        video?.videoWidth > 0 &&
-        video.getVideoPlaybackQuality().totalVideoFrames > 5
-      );
-    });
+    await viewer.waitForFunction(
+      (minimum) => {
+        const video = document.querySelector(".player video");
+        return (
+          video?.videoWidth > 0 &&
+          video.getVideoPlaybackQuality().totalVideoFrames >= minimum
+        );
+      },
+      tunnelUdp ? 30 : 6,
+    );
     if (addressMode) {
       const ip = new URL(await copy(hostApp)).searchParams.get("host");
       const path = await viewer.evaluate(async (ip) => {
@@ -285,8 +317,9 @@ async function main() {
       }, ip);
       assert.ok(
         path.matches &&
-          path.port >= 43920 &&
-          path.port <= 43951 &&
+          (tunnelUdp
+            ? path.port === tunnelUdp
+            : path.port >= 43920 && path.port <= 43951) &&
           path.protocol === "udp" &&
           path.frames > 0,
         JSON.stringify(path),
@@ -294,13 +327,24 @@ async function main() {
       console.log("Selected fixed-address UDP route", JSON.stringify(path));
     }
     await viewer.getByRole("button", { name: "连接诊断" }).click();
-    await viewer.waitForFunction(
-      (relay) =>
-        (relay ? /relay.*relay/i : /host.*host/i).test(
-          document.querySelector(".diagnostics")?.innerText || "",
-        ),
-      !!process.env.LIANBO_MUTUAL,
-    );
+    await viewer
+      .waitForFunction(
+        ({ relay, tunnel }) =>
+          (relay
+            ? /relay.*relay/i
+            : tunnel
+              ? /(?:host|prflx).*↔.*(?:host|prflx)/i
+              : /host.*host/i
+          ).test(document.querySelector(".diagnostics")?.innerText || ""),
+        { relay: !!process.env.LIANBO_MUTUAL, tunnel: !!tunnelUdp },
+      )
+      .catch(async (e) => {
+        console.error(
+          "Diagnostic panel:",
+          await viewer.locator(".diagnostics").allTextContents(),
+        );
+        throw e;
+      });
     if (linkMode) {
       for (const p of [host, viewer]) {
         const pcs = await p.evaluate(() =>

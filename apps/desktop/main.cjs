@@ -22,6 +22,7 @@ const {
   availableCode,
   pinnedOptions,
 } = require("./lan.cjs");
+const { openTunnelMedia } = require("./tunnel-media.cjs");
 const {
   mediaPorts,
   listAddresses,
@@ -88,6 +89,12 @@ function stopAudio() {
   activeAudio = null;
   if (a) a.kill();
 }
+function closeRoomTunnel(room) {
+  if (!room?.tunnel) return;
+  room.tunnel.close();
+  if (win && !win.isDestroyed())
+    win.webContents.setWebRTCUDPPortRange(mediaPorts);
+}
 async function stopRoom() {
   connEpoch++;
   const closing = socket,
@@ -95,6 +102,7 @@ async function stopRoom() {
   socket = null;
   local = null;
   endpoint = null;
+  closeRoomTunnel(lan);
   if (closing) {
     if (closing.inRoom && closing.readyState === WebSocket.OPEN) {
       await new Promise((done) => {
@@ -168,6 +176,7 @@ async function connect(kind, room, url) {
   dropSocket();
   if (kind !== "resume") {
     if (local) {
+      closeRoomTunnel(local);
       await local.close();
       local = null;
     }
@@ -228,6 +237,15 @@ async function connect(kind, room, url) {
         s.inRoom = false;
         s.hostRoom = null;
       }
+      if (local && (m.t === "welcome" || m.t === "state")) {
+        const roster = m.t === "welcome" ? m.state : m;
+        local.directViewers = new Set(
+          roster.members
+            .filter((p) => p.addressOnly && p.id !== roster.host)
+            .map((p) => p.id),
+        );
+        local.tunnel?.retain(local.directViewers);
+      }
       send("signal-in", m);
       if (address && m.t === "ice" && typeof m.ice?.candidate === "string") {
         const extra = addressCandidate(m.ice.candidate, address);
@@ -267,9 +285,66 @@ ipc("host-addresses", () => {
   if (!local || !socket?.hostRoom) throw Error("请先在本机开播");
   return { addresses: listAddresses(), port: local.port };
 });
-ipc("host-address-link", (address) => {
+ipc("host-address-link", async (address, mapping) => {
   if (!local || !socket?.hostRoom) throw Error("请先在本机开播");
-  return makeAddressLink(socket.hostRoom, address, local.port, local.pin);
+  const room = local;
+  if (mapping === undefined)
+    return makeAddressLink(socket.hostRoom, address, local.port, local.pin);
+  if (
+    !mapping ||
+    ![mapping.tcp, mapping.udp, mapping.localUdp].every(
+      (p) => Number.isInteger(p) && p > 0 && p <= 65535,
+    )
+  )
+    throw Error("请输入隧道的公网 TCP 和 UDP 端口（1–65535）");
+  const link = makeAddressLink(socket.hostRoom, address, mapping.tcp, room.pin);
+  if (room.tunnel) {
+    if (
+      room.tunnel.address !== address ||
+      room.tunnel.publicPort !== mapping.udp ||
+      room.tunnel.localPort !== mapping.localUdp
+    )
+      throw Error("隧道已启用，更换节点或 UDP 端口前请重新开播");
+    return link;
+  }
+  if (room.openingTunnel || room.directViewers?.size)
+    throw Error("请在观众入房前启用隧道，再复制链接");
+  room.openingTunnel = true;
+  try {
+    const tunnel = await openTunnelMedia(
+      address,
+      mapping.udp,
+      mapping.localUdp,
+    );
+    if (local !== room || room.directViewers?.size) {
+      tunnel.close();
+      throw Error("房间状态已变化，请在观众入房前启用隧道");
+    }
+    room.tunnel = tunnel;
+    if (
+      mapping.localUdp >= mediaPorts.min &&
+      mapping.localUdp <= mediaPorts.max
+    ) {
+      const lower = mapping.localUdp - mediaPorts.min;
+      const upper = mediaPorts.max - mapping.localUdp;
+      win.webContents.setWebRTCUDPPortRange(
+        lower > upper
+          ? { min: mediaPorts.min, max: mapping.localUdp - 1 }
+          : { min: mapping.localUdp + 1, max: mediaPorts.max },
+      );
+    }
+    return link;
+  } catch (e) {
+    if (e.code === "EADDRINUSE")
+      throw Error(
+        "本地 UDP " +
+          mapping.localUdp +
+          " 已被占用，请先关闭占用端口的直播或观众连接",
+      );
+    throw e;
+  } finally {
+    room.openingTunnel = false;
+  }
 });
 ipc("signal", async (m) => {
   if (!valid(m) || socket?.readyState !== WebSocket.OPEN)
@@ -279,7 +354,11 @@ ipc("signal", async (m) => {
     m = { ...m, room: await availableCode(m.room) };
   if (current !== socket || current.readyState !== WebSocket.OPEN)
     throw Error("信令连接已更改");
-  current.send(JSON.stringify(m));
+  const messages =
+    local?.tunnel && local.directViewers?.has(m.to)
+      ? local.tunnel.decorate(m)
+      : [m];
+  for (const message of messages) current.send(JSON.stringify(message));
 });
 ipc("disconnect", stopRoom);
 // Each accepted invitation gets a separate viewer socket to this host's room.

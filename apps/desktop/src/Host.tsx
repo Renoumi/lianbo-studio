@@ -55,6 +55,10 @@ export function Host({
     ),
     [address, setAddress] = useState(""),
     [listenPort, setListenPort] = useState(0),
+    [useTunnel, setUseTunnel] = useState(false),
+    [tunnelTcp, setTunnelTcp] = useState(""),
+    [tunnelUdp, setTunnelUdp] = useState(""),
+    [localUdp, setLocalUdp] = useState("43920"),
     [tab, setTab] = useState("采集");
   const video = useRef<VideoCapture | null>(null),
     audio = useRef<AudioCapture | null>(null),
@@ -562,6 +566,53 @@ export function Host({
                           </option>
                         ))}
                       </datalist>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={useTunnel}
+                          onChange={(e) => setUseTunnel(e.target.checked)}
+                        />
+                        使用 SakuraFrp 等端口隧道
+                      </label>
+                      {useTunnel && (
+                        <>
+                          <p>
+                            房主 IP 填节点公网
+                            IP。在观众加入前复制链接。节点会转发房间和加密音视频。
+                          </p>
+                          <Field label="房间隧道公网 TCP 端口">
+                            <input
+                              type="number"
+                              min="1"
+                              max="65535"
+                              value={tunnelTcp}
+                              onChange={(e) => setTunnelTcp(e.target.value)}
+                            />
+                          </Field>
+                          <Field label="媒体隧道公网 UDP 端口">
+                            <input
+                              type="number"
+                              min="1"
+                              max="65535"
+                              value={tunnelUdp}
+                              onChange={(e) => setTunnelUdp(e.target.value)}
+                            />
+                          </Field>
+                          <Field label="媒体隧道本地 UDP 端口">
+                            <input
+                              type="number"
+                              min="1"
+                              max="65535"
+                              value={localUdp}
+                              onChange={(e) => setLocalUdp(e.target.value)}
+                            />
+                          </Field>
+                          <p>
+                            隧道本地目标：TCP 127.0.0.1:{listenPort}，UDP
+                            127.0.0.1:{localUdp}。
+                          </p>
+                        </>
+                      )}
                       <button
                         className="primary"
                         disabled={busy || state!.locked || !address.trim()}
@@ -569,20 +620,31 @@ export function Host({
                           void run(async () => {
                             const url = await window.studio.hostAddressLink(
                               address.trim(),
+                              useTunnel
+                                ? {
+                                    tcp: Number(tunnelTcp),
+                                    udp: Number(tunnelUdp),
+                                    localUdp: Number(localUdp),
+                                  }
+                                : undefined,
                             );
                             await window.studio.copy(url);
                             setNotice(
-                              "直播间链接已复制。观众粘贴链接就会直接连接这台电脑。",
+                              useTunnel
+                                ? "直播间链接已复制。观众粘贴链接即可通过隧道入房。"
+                                : "直播间链接已复制。观众粘贴链接就会直接连接这台电脑。",
                             );
                           })
                         }
                       >
                         复制直播间链接
                       </button>
-                      <p>
-                        房间和画面均直接连接房主。局域网或自建虚拟网使用对应网卡的地址。不同网络使用可达公网地址；经路由器映射时，保持内外端口相同（房间
-                        TCP {listenPort || "…"}，媒体 UDP 43920–43951）。
-                      </p>
+                      {!useTunnel && (
+                        <p>
+                          房间和画面均直接连接房主。局域网或自建虚拟网使用对应网卡的地址。不同网络使用可达公网地址；经路由器映射时，保持内外端口相同（房间
+                          TCP {listenPort || "…"}，媒体 UDP 43920–43951）。
+                        </p>
+                      )}
                       <details>
                         <summary>其他方式：通过公共服务交换连接信息</summary>
                         <p>

@@ -87,7 +87,10 @@ interface Studio {
     addresses: { name: string; address: string }[];
     port: number;
   }>;
-  hostAddressLink(address: string): Promise<string>;
+  hostAddressLink(
+    address: string,
+    mapping?: { tcp: number; udp: number; localUdp: number },
+  ): Promise<string>;
   addressRoom(link: string): Promise<string>;
   wgcStart(id: string): Promise<{ key: string; width: number; height: number }>;
   wgcFrame(key: string): Promise<Uint8Array | null>;

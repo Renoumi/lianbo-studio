@@ -4,7 +4,7 @@
 
 ## 安装及首次直播
 
-在 [GitHub Releases](https://github.com/Renoumi/lianbo-studio/releases/latest) 下载 **Lianbo-Studio-Setup-0.1.3-x64.exe**，按安装向导完成当前用户安装。本地构建后也可直接运行 `release/win-unpacked/Lianbo Studio.exe`，并保留整个目录。
+在 [GitHub Releases](https://github.com/Renoumi/lianbo-studio/releases/latest) 下载 **Lianbo-Studio-Setup-0.1.4-x64.exe**，按安装向导完成当前用户安装。本地构建后也可直接运行 `release/win-unpacked/Lianbo Studio.exe`，并保留整个目录。
 
 1. 保留默认网络设置。同一局域网内可用房间号加入，跨网络可用直播间链接加入。
 2. 房主点击「创建直播」，选择显示器或窗口。选择显示器后可以勾选「仅直播选定区域」，在缩略图上拖出矩形、移动选区、拖动右下角缩放，也可直接输入物理像素坐标。
@@ -21,6 +21,8 @@
 - 观众的画质指令仅调整对应 Sender。「原画」使用房主上限。自动模式按该连接的测量值选档。「仅音频」停发该观众的视频。诊断面板显示协商结果和实测码率、尺寸、FPS、ICE 类型、RTT 等。具体测试条件、测得延迟与待验项目见[实际测试报告](docs/TEST_REPORT.md)。
 - 导出的 JSON 使用统计白名单。房间号、昵称、进程名、目标窗口、IP、房间密码、令牌及 SDP 均不写入导出文件。主题、编码、昵称和网络地址保存在本地。房间密码和 TURN 密钥仅保存在内存。
 - 默认 IP 直连链接将房间消息和音视频直接发给房主或观众，这条路径使用两端的网络地址，无需公共信令、STUN 或 TURN。旧版公共信令链接保留在「其他方式」中。
+
+房主使用 SakuraFrp 等端口隧道时，在「房间」填写节点公网 IP，勾选「使用 SakuraFrp 等端口隧道」，填入两条隧道的公网 TCP 和 UDP 端口。UDP 隧道的本地目标默认是 `127.0.0.1:43920`。复制新链接后，0.1.3 及以上版本的观众即可粘贴入房。节点会转发加密媒体并使用隧道流量。[隧道配置](docs/DEPLOYMENT.md)
 
 ## 开发与构建
 
