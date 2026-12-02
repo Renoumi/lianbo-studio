@@ -98,6 +98,14 @@ interface Studio {
   onAudioLost(f: (s: string) => void): () => void;
   pin(v: boolean): Promise<void>;
   copy(s: string): Promise<void>;
+  directGuest(
+    id: string,
+    action: "open" | "send" | "close",
+    data?: unknown,
+  ): Promise<void>;
+  onDirect(
+    f: (v: { id: string; message: Incoming | null }) => void,
+  ): () => void;
   exportLog(rows: Sample[]): Promise<boolean>;
   engine(
     mode?: string,

@@ -540,3 +540,19 @@ small {
 .notice[role="alert"] {
   color: #ffab91;
 }
+.field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 3.4em;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--panel);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.direct-invite {
+  margin: 16px 0;
+}

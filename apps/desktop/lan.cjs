@@ -32,6 +32,7 @@ async function hostLan() {
     tls: { key: cert.private, cert: cert.cert },
   });
   const udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  let discovery = true;
   try {
     await bind(udp, PORT);
     udp.on("error", () => {});
@@ -58,16 +59,18 @@ async function hostLan() {
           () => {},
         );
     });
-  } catch (err) {
-    udp.close();
-    await server.close();
-    throw err;
+  } catch {
+    discovery = false;
+    try {
+      udp.close();
+    } catch {}
   }
   return {
     url: "wss://127.0.0.1:" + server.port + "/signal",
     pin,
+    discovery,
     close: async () => {
-      udp.close();
+      if (discovery) udp.close();
       await server.close("房主结束了直播");
     },
   };

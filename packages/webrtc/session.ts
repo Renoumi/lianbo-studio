@@ -1,4 +1,5 @@
 import { Peer, iceServers } from "./peer";
+import { DirectLink } from "./direct";
 import type {
   Role,
   Encoding,
@@ -30,27 +31,93 @@ export class LiveSession {
   private connected = false;
   private queue = Promise.resolve();
   private welcome?: { ok: () => void; bad: (e: Error) => void };
+  private invitations = new Set<DirectLink>();
+  private pendingInvite?: DirectLink;
+  inviteCode = "";
   constructor(
     readonly role: Role,
     readonly net: Network,
     private enc: Encoding,
     private tracks: () => [MediaStreamTrack | null, MediaStreamTrack | null],
     private h: Handlers,
+    private direct?: DirectLink,
   ) {}
+  send(m: Record<string, unknown>) {
+    return this.direct ? this.direct.send(m) : window.studio.send(m);
+  }
+  async createInvite() {
+    if (
+      this.role !== "host" ||
+      this.net.url ||
+      !this.room ||
+      this.room.locked ||
+      this.room.members.length - 1 >= this.room.limit
+    )
+      throw Error("房间目前不接受直连邀请");
+    if (this.pendingInvite) throw Error("请先完成或取消当前邀请");
+    if (this.invitations.size >= this.room.limit)
+      throw Error("已有观众正在连接，请稍后重试");
+    const link = DirectLink.host(this.room.room, this.net);
+    this.pendingInvite = link;
+    this.invitations.add(link);
+    link.onClose = (reason) => {
+      this.invitations.delete(link);
+      if (this.pendingInvite === link) {
+        this.pendingInvite = undefined;
+        this.inviteCode = "";
+      }
+      if (!this.stopping) {
+        if (reason) this.h.notice(reason);
+        this.h.changed();
+      }
+    };
+    try {
+      this.inviteCode = await link.code();
+      this.h.changed();
+      return this.inviteCode;
+    } catch (err) {
+      link.close();
+      throw err;
+    }
+  }
+  cancelInvite() {
+    this.pendingInvite?.close();
+  }
+  async acceptAnswer(code: string) {
+    const link = this.pendingInvite;
+    if (!link) throw Error("请先生成直连邀请");
+    if (this.room?.locked || this.room!.members.length - 1 >= this.room!.limit)
+      throw Error("房间目前不接受新观众");
+    await link.accept(code);
+    this.pendingInvite = undefined;
+    this.inviteCode = "";
+    this.h.changed();
+  }
   async enter(room: string, name: string, password: string, limit = 5) {
-    iceServers(this.net, this.net.allowRelay);
-    this.off.push(
-      window.studio.onSignal((m) => {
-        this.queue = this.queue
-          .then(() => this.receive(m))
-          .catch((e) => this.h.notice(e.message));
-      }),
-      window.studio.onDisconnect(() => {
-        this.connected = false;
-        if (!this.stopping && this.token) this.reconnect();
-      }),
-    );
-    await window.studio.connect(this.role, room, this.net.url);
+    iceServers(this.net, !this.direct && this.net.allowRelay);
+    const incoming = (m: Incoming) => {
+      this.queue = this.queue
+        .then(() => this.receive(m))
+        .catch((e) => this.h.notice(e.message));
+    };
+    if (this.direct) {
+      this.direct.onSignal = incoming;
+      this.direct.onClose = (reason) => {
+        if (this.stopping) return;
+        const msg = reason || "直连已结束";
+        if (this.welcome) this.welcome.bad(Error(msg));
+        else this.h.ended(msg);
+      };
+    } else {
+      this.off.push(
+        window.studio.onSignal(incoming),
+        window.studio.onDisconnect(() => {
+          this.connected = false;
+          if (!this.stopping && this.token) this.reconnect();
+        }),
+      );
+      await window.studio.connect(this.role, room, this.net.url);
+    }
     const welcomed = new Promise<void>((ok, bad) => {
       this.welcome = { ok, bad };
     });
@@ -59,13 +126,13 @@ export class LiveSession {
       8000,
     );
     try {
-      await window.studio.send({
+      await this.send({
         t: this.role === "host" ? "create" : "join",
         room,
         name,
         password,
         limit,
-        relay: this.net.allowRelay,
+        relay: !this.direct && this.net.allowRelay,
       });
       await welcomed;
     } finally {
@@ -108,7 +175,7 @@ export class LiveSession {
       this.id = m.id;
       this.token = m.token;
       this.connected = true;
-      this.signal = "信令在线";
+      this.signal = this.direct ? "邀请直连" : "信令在线";
       this.retry = 0;
       this.lostSince = 0;
       clearTimeout(this.timer);
@@ -156,8 +223,8 @@ export class LiveSession {
           m.id,
           isHost,
           this.net,
-          this.net.allowRelay && m.relay,
-          (data) => window.studio.send(data),
+          !this.direct && this.net.allowRelay && m.relay,
+          (data) => this.send(data),
           (stream) => {
             this.stream = stream;
             this.h.changed();
@@ -228,7 +295,15 @@ export class LiveSession {
     this.off.forEach((f) => f());
     for (const p of this.peers.values()) p.close();
     this.peers.clear();
-    await window.studio.disconnect();
+    if (this.direct) {
+      await this.direct.send({ t: "leave" }).catch(() => {});
+      this.direct.close();
+    } else {
+      await Promise.allSettled(
+        [...this.invitations].map((link) => link.finish()),
+      );
+      await window.studio.disconnect();
+    }
     this.token = "";
   }
 }

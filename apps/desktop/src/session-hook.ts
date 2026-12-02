@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { LiveSession } from "../../../packages/webrtc/session";
+import type { DirectLink } from "../../../packages/webrtc/direct";
 import type { Role, Network, Encoding } from "../../../packages/protocol/types";
 export function useRoom(
   role: Role,
@@ -17,13 +18,21 @@ export function useRoom(
     name: string,
     password: string,
     limit: number,
+    direct?: DirectLink,
   ) {
     if (current.current) return;
-    const s = new LiveSession(role, net, enc, tracks, {
-      changed: update,
-      notice: setNotice,
-      ended,
-    });
+    const s = new LiveSession(
+      role,
+      net,
+      enc,
+      tracks,
+      {
+        changed: update,
+        notice: setNotice,
+        ended,
+      },
+      direct,
+    );
     current.current = s;
     try {
       await s.enter(room.trim(), name.trim() || "访客", password, limit);

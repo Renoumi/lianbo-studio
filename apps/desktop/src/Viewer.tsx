@@ -4,6 +4,7 @@ import { Diagnostic, Field } from "../../../packages/ui/controls";
 import { qualityList } from "../../../packages/webrtc/peer";
 import { defaultEnc } from "./settings";
 import { useRoom } from "./session-hook";
+import { DirectLink } from "../../../packages/webrtc/direct";
 export function Viewer({
   net,
   exit,
@@ -12,6 +13,9 @@ export function Viewer({
   exit: (s?: string) => void;
 }) {
   const [room, roomNo] = useState(""),
+    [directMode, setDirectMode] = useState(false),
+    [invitation, setInvitation] = useState(""),
+    [answer, setAnswer] = useState(""),
     [pw, password] = useState(""),
     [name, nickname] = useState(localStorage.getItem("nickname") || "观众"),
     [busy, setBusy] = useState(false),
@@ -24,6 +28,7 @@ export function Viewer({
     [sink, setSink] = useState(""),
     [controls, showControls] = useState(true);
   const v = useRef<HTMLVideoElement>(null),
+    pending = useRef<DirectLink | null>(null),
     stage = useRef<HTMLDivElement>(null),
     timer = useRef(0);
   const { session, enter, notice, setNotice } = useRoom(
@@ -35,6 +40,52 @@ export function Viewer({
   );
   const live = !!session?.room,
     media = session?.stream || null;
+  function cancelDirect() {
+    const link = pending.current;
+    pending.current = null;
+    link?.close();
+    setAnswer("");
+  }
+  async function join() {
+    if (!directMode) {
+      await enter(room, name, pw, 5);
+      localStorage.setItem("nickname", name);
+      password("");
+      return;
+    }
+    const { link, offer } = DirectLink.viewer(invitation, net);
+    pending.current = link;
+    link.onClose = (reason) => {
+      if (pending.current !== link) return;
+      pending.current = null;
+      setAnswer("");
+      if (reason) setNotice(reason);
+    };
+    link.onReady = () => {
+      if (pending.current !== link) return;
+      link.onReady = undefined;
+      void run(async () => {
+        try {
+          await enter(link.room, name, pw, 5, link);
+          localStorage.setItem("nickname", name);
+          password("");
+          setInvitation("");
+        } finally {
+          pending.current = null;
+          setAnswer("");
+        }
+      });
+    };
+    try {
+      const code = await link.code(offer);
+      setAnswer(code);
+      await window.studio.copy(code);
+      setNotice("应答已复制。发回给房主，保持此页打开，连接后会自动播放。");
+    } catch (err) {
+      link.close();
+      throw err;
+    }
+  }
   async function run(f: () => Promise<void>) {
     try {
       setNotice("");
@@ -68,6 +119,9 @@ export function Viewer({
     return () => {
       navigator.mediaDevices.removeEventListener("devicechange", list);
       clearTimeout(timer.current);
+      const link = pending.current;
+      pending.current = null;
+      link?.close();
       void window.studio.pin(false);
     };
   }, []);
@@ -117,44 +171,104 @@ export function Viewer({
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
-            void run(async () => {
-              await enter(room, name, pw, 5);
-              localStorage.setItem("nickname", name);
-              password("");
-            }).finally(() => setBusy(false));
+            void run(join).finally(() => setBusy(false));
           }}
         >
-          <h2>输入房间信息</h2>
-          <Field label="房间号">
-            <input
-              autoFocus
-              required
-              maxLength={32}
-              value={room}
-              onChange={(e) => roomNo(e.target.value)}
-              placeholder="房主提供的房间号"
-            />
-          </Field>
-          <Field label="观众昵称">
-            <input
-              maxLength={32}
-              required
-              value={name}
-              onChange={(e) => nickname(e.target.value)}
-            />
-          </Field>
-          <Field label="房间密码">
-            <input
-              maxLength={128}
-              type="password"
-              value={pw}
-              onChange={(e) => password(e.target.value)}
-              placeholder="无密码可留空"
-            />
-          </Field>
-          <button disabled={busy} className="primary full">
-            {busy ? "正在加入…" : "进入房间"}
-          </button>
+          <h2>选择加入方式</h2>
+          <div className="tabs">
+            <button
+              type="button"
+              aria-pressed={!directMode}
+              disabled={busy}
+              onClick={() => {
+                cancelDirect();
+                setDirectMode(false);
+                setNotice("");
+              }}
+            >
+              房间号
+            </button>
+            <button
+              type="button"
+              aria-pressed={directMode}
+              disabled={busy || directMode}
+              onClick={() => {
+                setDirectMode(true);
+                setNotice("");
+              }}
+            >
+              直连邀请
+            </button>
+          </div>
+          {answer ? (
+            <>
+              <Field label="发回房主的应答">
+                <textarea
+                  readOnly
+                  value={answer}
+                  onFocus={(e) => e.target.select()}
+                />
+              </Field>
+              <button
+                type="button"
+                onClick={() => {
+                  cancelDirect();
+                  setNotice("");
+                }}
+              >
+                取消直连
+              </button>
+            </>
+          ) : (
+            <>
+              {directMode ? (
+                <Field label="房主的直连邀请">
+                  <textarea
+                    required
+                    maxLength={32768}
+                    value={invitation}
+                    onChange={(e) => setInvitation(e.target.value)}
+                    placeholder="粘贴房主发来的 LB1-I. 邀请"
+                  />
+                </Field>
+              ) : (
+                <Field label="房间号">
+                  <input
+                    autoFocus
+                    required
+                    maxLength={32}
+                    value={room}
+                    onChange={(e) => roomNo(e.target.value)}
+                    placeholder="房主提供的房间号"
+                  />
+                </Field>
+              )}
+              <Field label="观众昵称">
+                <input
+                  maxLength={32}
+                  required
+                  value={name}
+                  onChange={(e) => nickname(e.target.value)}
+                />
+              </Field>
+              <Field label="房间密码">
+                <input
+                  maxLength={128}
+                  type="password"
+                  value={pw}
+                  onChange={(e) => password(e.target.value)}
+                  placeholder="无密码可留空"
+                />
+              </Field>
+              <button disabled={busy} className="primary full">
+                {busy
+                  ? "正在准备连接…"
+                  : directMode
+                    ? "生成并复制应答"
+                    : "进入房间"}
+              </button>
+            </>
+          )}
         </form>
       ) : (
         <>
@@ -188,7 +302,7 @@ export function Viewer({
                   onChange={(e) => {
                     const value = e.target.value as Quality;
                     void run(async () => {
-                      await window.studio.send({ t: "quality", value });
+                      await session!.send({ t: "quality", value });
                       q(value);
                     });
                   }}
@@ -258,9 +372,7 @@ export function Viewer({
             </span>
             {state === "连接失败" && (
               <button
-                onClick={() =>
-                  void run(() => window.studio.send({ t: "restart" }))
-                }
+                onClick={() => void run(() => session!.send({ t: "restart" }))}
               >
                 重新协商
               </button>

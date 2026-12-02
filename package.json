@@ -1,6 +1,6 @@
 {
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "P2P private desktop broadcasting for Windows",
   "scripts": {
     "native": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1",

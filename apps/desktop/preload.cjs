@@ -16,12 +16,14 @@ for (const [k, channel] of Object.entries({
   audioStop: "audio-stop",
   pin: "pin",
   copy: "copy",
+  directGuest: "direct-guest",
   performance: "performance",
   exportLog: "export",
 }))
   api[k] = (...args) => ipcRenderer.invoke(channel, ...args);
 for (const [k, channel] of Object.entries({
   onSignal: "signal-in",
+  onDirect: "direct-in",
   onDisconnect: "signal-lost",
   onPcm: "pcm",
   onAudioLost: "audio-lost",

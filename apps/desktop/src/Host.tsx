@@ -47,6 +47,7 @@ export function Host({
     [paused, pause] = useState(false),
     [lost, setLost] = useState(false),
     [copied, copyStatus] = useState(""),
+    [answer, setAnswer] = useState(""),
     [tab, setTab] = useState("采集");
   const video = useRef<VideoCapture | null>(null),
     audio = useRef<AudioCapture | null>(null),
@@ -518,6 +519,72 @@ export function Host({
                     ))}
                     <small>{copied}</small>
                   </div>
+                  {!net.url && (
+                    <section className="direct-invite">
+                      <h3>跨网络 P2P 直连</h3>
+                      {session!.inviteCode ? (
+                        <>
+                          <Field label="发给观众的直连邀请">
+                            <textarea
+                              readOnly
+                              value={session!.inviteCode}
+                              onFocus={(e) => e.target.select()}
+                            />
+                          </Field>
+                          <Field label="粘贴观众的应答">
+                            <textarea
+                              value={answer}
+                              maxLength={32768}
+                              onChange={(e) => setAnswer(e.target.value)}
+                            />
+                          </Field>
+                          <div className="row">
+                            <button
+                              disabled={busy || !answer.trim()}
+                              onClick={() =>
+                                void run(async () => {
+                                  await session!.acceptAnswer(answer);
+                                  setAnswer("");
+                                  setNotice("已接收应答，正在与观众直连");
+                                })
+                              }
+                            >
+                              确认直连
+                            </button>
+                            <button
+                              disabled={busy}
+                              onClick={() => {
+                                session!.cancelInvite();
+                                setAnswer("");
+                              }}
+                            >
+                              取消邀请
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          disabled={
+                            busy ||
+                            state!.locked ||
+                            viewers.length >= state!.limit
+                          }
+                          onClick={() =>
+                            void run(async () => {
+                              setAnswer("");
+                              const code = await session!.createInvite();
+                              await window.studio.copy(code);
+                              setNotice(
+                                "直连邀请已复制。发给一位观众，然后粘贴对方的应答。",
+                              );
+                            })
+                          }
+                        >
+                          生成并复制直连邀请
+                        </button>
+                      )}
+                    </section>
+                  )}
                 </>
               )}
               <Field label="观众上限">
@@ -563,7 +630,7 @@ export function Host({
                   </label>
                   <hr />
                   <h3>观众 · {viewers.filter((p) => p.online).length} 在线</h3>
-                  {!viewers.length && <p>等待观众输入房间号加入。</p>}
+                  {!viewers.length && <p>等待观众加入。</p>}
                   {viewers.map((m) => (
                     <div key={m.id} className="member">
                       <div>

@@ -115,6 +115,7 @@ async function stopRoom() {
     else closing.terminate();
   }
   if (lan) await lan.close();
+  for (const id of directGuests.keys()) closeGuest(id);
 }
 async function cleanup() {
   for (const v of videos.values()) v.stop();
@@ -191,9 +192,19 @@ async function connect(kind, room, url) {
     if (s !== socket || binary) return;
     try {
       const m = JSON.parse(bytes.toString());
-      if (m.t === "welcome") s.inRoom = true;
-      else if (m.t === "ended") s.inRoom = false;
+      if (m.t === "welcome") {
+        s.inRoom = true;
+        s.hostRoom = m.id === m.state.host ? m.state.room : null;
+      } else if (m.t === "ended") {
+        s.inRoom = false;
+        s.hostRoom = null;
+      }
       send("signal-in", m);
+      if (m.t === "welcome" && local?.discovery === false)
+        send("signal-in", {
+          t: "error",
+          message: "局域网发现不可用，请使用直连邀请加入。",
+        });
     } catch {
       s.terminate();
     }
@@ -215,13 +226,83 @@ ipc("signal", async (m) => {
   if (!valid(m) || socket?.readyState !== WebSocket.OPEN)
     throw Error("信令未连接");
   const current = socket;
-  if (local && m.t === "create")
+  if (local?.discovery && m.t === "create")
     m = { ...m, room: await availableCode(m.room) };
   if (current !== socket || current.readyState !== WebSocket.OPEN)
     throw Error("信令连接已更改");
   current.send(JSON.stringify(m));
 });
 ipc("disconnect", stopRoom);
+// Each accepted invitation gets a separate viewer socket to this host's room.
+// The renderer cannot choose its endpoint or use it as a host or resume socket.
+const directGuests = new Map();
+function closeGuest(id) {
+  const guest = directGuests.get(id);
+  if (!guest) return;
+  directGuests.delete(id);
+  if (guest.readyState === WebSocket.OPEN) {
+    guest.send(JSON.stringify({ t: "leave" }));
+    guest.close();
+  } else if (guest.readyState === WebSocket.CONNECTING) guest.terminate();
+}
+ipc("direct-guest", async (id, action, value) => {
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id))
+    throw Error("无效的直连邀请");
+  if (action === "close") return closeGuest(id);
+  if (!local || !socket?.hostRoom) throw Error("请先在本机创建房间");
+  if (action === "open") {
+    if (directGuests.has(id) || directGuests.size >= 6)
+      throw Error("直连邀请已使用或观众已满");
+    const guest = new WebSocket(local.url, {
+      ...pinnedOptions(local.url, local.pin),
+      origin,
+      handshakeTimeout: 5000,
+      maxPayload: 81920,
+      perMessageDeflate: false,
+    });
+    directGuests.set(id, guest);
+    guest.on("message", (bytes) => {
+      if (directGuests.get(id) === guest)
+        send("direct-in", { id, message: JSON.parse(bytes.toString()) });
+    });
+    guest.on("error", () => {});
+    guest.once("close", () => {
+      if (directGuests.get(id) !== guest) return;
+      directGuests.delete(id);
+      send("direct-in", { id, message: null });
+    });
+    await new Promise((ok, bad) => {
+      guest.once("open", ok);
+      guest.once("error", () => bad(Error("本机房间连接失败")));
+      guest.once("close", () => bad(Error("本机房间已关闭")));
+    });
+    return;
+  }
+  const guest = directGuests.get(id);
+  if (
+    action !== "send" ||
+    guest?.readyState !== WebSocket.OPEN ||
+    !valid(value) ||
+    !["join", "leave", "quality", "restart", "sdp", "ice"].includes(value.t)
+  )
+    throw Error("直连房间消息无效");
+  if (value.t === "join") {
+    if (guest.joinStarted || value.room !== socket.hostRoom)
+      throw Error("邀请已使用或不属于当前房间");
+    guest.joinStarted = true;
+  }
+  const candidate =
+    value.t === "ice"
+      ? value.ice.candidate
+      : value.t === "sdp"
+        ? value.desc.sdp
+        : "";
+  if (/^(?:a=)?candidate:.* typ relay\b/im.test(candidate))
+    throw Error("直连邀请不接受中继候选地址");
+  guest.send(
+    JSON.stringify(value.t === "join" ? { ...value, relay: false } : value),
+  );
+});
 ipc("sources", async () => {
   const [list, physical] = await Promise.all([
     desktopCapturer.getSources({
@@ -404,7 +485,8 @@ ipc("audio-start", async (mode, id) => {
 ipc("audio-stop", stopAudio);
 ipc("pin", (v) => win.setAlwaysOnTop(v === true));
 ipc("copy", (v) => {
-  if (typeof v === "string" && v.length <= 2048) clipboard.writeText(v);
+  if (typeof v !== "string" || v.length > 32768) throw Error("复制内容过长");
+  clipboard.writeText(v);
 });
 ipc("engine", async (mode) => {
   if (mode !== undefined) {
